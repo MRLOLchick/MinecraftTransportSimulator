@@ -511,7 +511,7 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
             if (brakingForce > velocity) {
                 motion.x = 0;
                 motion.z = 0;
-                rotation.angles.y = 0;
+                //Stopping longitudinal motion must not erase steering/yaw accumulated this tick.
             } else {
                 motion.x -= brakingForce * motion.x / velocity;
                 motion.z -= brakingForce * motion.z / velocity;
@@ -533,14 +533,13 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
                 && ((EntityVehicleF_Physics) this).controllerCount > 0 && towedByConnection == null
                 && groundVelocity > 0.20D && groundDeviceCollective.groundedGroundDevices.size() >= 2
                 && groundVehicleDynamics.supports(this);
-        double turningForce;
+        // Always retain native MTS steering, including while the tire model is active.
+        // The tire model adds braking oversteer; it must never replace or zero steering input.
+        double turningForce = getTurningForce();
         if (useGroundVehicleDynamics) {
             skidSteerActive = false;
-            this.turningForce = 0D;
-            turningForce = 0D;
         } else {
             groundVehicleDynamics.reset();
-            turningForce = getTurningForce();
         }
 
         double dotProduct = normalizedGroundVelocityVector.dotProduct(normalizedGroundHeadingVector, true);
@@ -556,8 +555,11 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
         }
 
         if (useGroundVehicleDynamics) {
-            //The tire model computes separate front/rear tire forces, load transfer,
-            //combined braking/cornering grip, and the resulting yaw moment.
+            //Apply the same native steering yaw as the stock MTS path first.
+            //The tire model contributes only the additional yaw from tire-force imbalance.
+            if (turningForce != 0D) {
+                rotation.angles.y += goingInReverse ? -turningForce : turningForce;
+            }
             GroundVehicleDynamics.Result result = groundVehicleDynamics.apply(this, appliedBrakingLongitudinalAcceleration);
             rotation.angles.y += result.yawDeltaDegrees;
             slipping = world.isClient() && result.slipping && velocity > 0.75D;
