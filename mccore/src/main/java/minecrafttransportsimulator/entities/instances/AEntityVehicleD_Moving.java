@@ -493,11 +493,15 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
      * movement.  Must come AFTER force calculations as it depends on motions.
      */
     private void performGroundOperations() {
-        //Get braking force and apply it to the motions.
+        boolean useGroundVehicleDynamics = groundVehicleDynamics.supports(this);
+        //Get braking force and apply it to the motions.  The wheel-based model uses
+        //a stronger brake response to compensate for the conservative stock MTS scale.
         double brakingFactor = towedByConnection == null ? getBrakingForce() * brakingFactorVar.currentValue : 0;
         double appliedBrakingLongitudinalAcceleration = 0D;
         if (brakingFactor > 0) {
-            double brakingForce = 20F * brakingFactor / currentMass;
+            double brakingMultiplier = useGroundVehicleDynamics
+                    ? Math.max(1D, Math.min(4D, ConfigSystem.settings.groundVehiclePhysics.brakingMultiplier.value)) : 1D;
+            double brakingForce = 20F * brakingFactor * brakingMultiplier / currentMass;
             if (velocity > 0D && speedFactor > 0D) {
                 double longitudinalMotion = motion.x * headingVector.x + motion.z * headingVector.z;
                 appliedBrakingLongitudinalAcceleration = -Math.min(brakingForce, velocity) / velocity
@@ -520,7 +524,6 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
         normalizedGroundVelocityVector.normalize();
         normalizedGroundHeadingVector.set(headingVector.x, 0D, headingVector.z);
         normalizedGroundHeadingVector.normalize();
-        boolean useGroundVehicleDynamics = groundVehicleDynamics.supports(this);
         double turningForce;
         if (useGroundVehicleDynamics) {
             skidSteerActive = false;
