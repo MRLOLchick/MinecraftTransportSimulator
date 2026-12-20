@@ -563,6 +563,34 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
             GroundVehicleDynamics.Result result = groundVehicleDynamics.apply(this, appliedBrakingLongitudinalAcceleration);
             rotation.angles.y += result.yawDeltaDegrees;
             slipping = world.isClient() && result.slipping && velocity > 0.75D;
+
+            // Apply the same content-pack-independent brake drift assist on supported
+            // vehicles. Previously this code path returned before the fallback impulse,
+            // so vehicles accepted by the tire model never received the extra drift.
+            double indicatedGroundSpeed = groundVelocity * speedFactor * 20D;
+            double steeringInput = getSteeringAngle();
+            double brakeSlip = Math.max(0D, Math.min(1D, (brakeInput - 0.05D) / 0.55D))
+                    * Math.max(0D, Math.min(1D, (indicatedGroundSpeed - 15D) / 55D))
+                    * (!goingInReverse && Math.abs(steeringInput) > 0.01D ? 1D : 0D);
+            if (brakeSlip > 0.05D && ((EntityVehicleF_Physics) this).controllerCount > 0
+                    && towedByConnection == null && groundVelocity > 0.20D
+                    && !groundDeviceCollective.groundedGroundDevices.isEmpty()) {
+                Point3D lateralDirection = new Point3D(0D, 1D, 0D).crossProduct(normalizedGroundHeadingVector);
+                lateralDirection.normalize();
+                double driftDirection = -Math.signum(steeringInput);
+                double currentOutwardSpeed = motion.dotProduct(lateralDirection, false) * driftDirection;
+                double maximumOutwardSpeed = groundVelocity * 0.45D;
+                double availableOutwardSpeed = Math.max(0D, maximumOutwardSpeed - currentOutwardSpeed);
+                double lateralImpulse = Math.min(0.12D * brakeSlip, availableOutwardSpeed);
+                if (lateralImpulse > 0.0001D) {
+                    motion.x += lateralDirection.x * driftDirection * lateralImpulse;
+                    motion.z += lateralDirection.z * driftDirection * lateralImpulse;
+                    groundVelocity = Math.hypot(motion.x, motion.z);
+                    if (world.isClient() && velocity > 0.75D) {
+                        slipping = true;
+                    }
+                }
+            }
             return;
         }
 
