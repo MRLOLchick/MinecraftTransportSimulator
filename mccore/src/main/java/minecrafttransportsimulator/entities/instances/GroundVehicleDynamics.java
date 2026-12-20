@@ -862,7 +862,7 @@ final class GroundVehicleDynamics {
             diagnosticSnapshotTick = vehicle.ticksExisted;
         }
         if (slipping && vehicle.world.isClient() && Math.abs(longitudinalSpeed) > 5D
-                && vehicle.ticksExisted - lastSkidSoundTick >= 8L) {
+                && (lastSkidSoundTick == Long.MIN_VALUE || vehicle.ticksExisted - lastSkidSoundTick >= 8L)) {
             InterfaceManager.soundInterface.playQuickSound(new SoundInstance(vehicle, "wheel_skidding"));
             lastSkidSoundTick = vehicle.ticksExisted;
         }
