@@ -584,24 +584,22 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
     private void performGroundOperations() {
         //Get braking force and apply it to the motions.
         double brakeInput = parkingBrakeVar.isActive ? MAX_BRAKE : Math.max(0D, Math.min(1D, brakeVar.currentValue));
-        double brakingFactor = towedByConnection == null ? getBrakingForce() * brakingFactorVar.currentValue : 0;
+        // Brake torque is proportional to pedal travel.  getBrakingForce() supplies
+        // the available brake hardware/friction, not a binary on/off brake switch.
+        double brakingFactor = towedByConnection == null
+                ? getBrakingForce() * brakingFactorVar.currentValue * brakeInput : 0D;
         double appliedBrakingLongitudinalAcceleration = 0D;
-        if (brakingFactor > 0) {
-            //MTS motion is stored in blocks/tick.  Convert the actual braking
-            //delta-v to m/s^2 for the per-wheel combined-slip model.
-            double brakingForce = Math.max(20F * brakingFactor / currentMass, 0.025D * brakeInput);
-            if (velocity > 1.0E-6D && speedFactor > 0D) {
-                double longitudinalMotion = motion.x * headingVector.x + motion.z * headingVector.z;
-                appliedBrakingLongitudinalAcceleration = -Math.min(brakingForce, velocity) / velocity
-                        * longitudinalMotion * speedFactor * 400D;
-            }
-            if (brakingForce > velocity) {
-                motion.x = 0;
-                motion.z = 0;
-                //Stopping longitudinal motion must not erase steering/yaw accumulated this tick.
-            } else {
-                motion.x -= brakingForce * motion.x / velocity;
-                motion.z -= brakingForce * motion.z / velocity;
+        if (brakingFactor > 0D && currentMass > 0D) {
+            // MTS motion is stored in blocks/tick.  Apply braking only along the vehicle's
+            // longitudinal axis; preserve lateral velocity so a locked tire can keep sliding.
+            double longitudinalMotion = motion.x * headingVector.x + motion.z * headingVector.z;
+            double brakingDelta = Math.min(Math.max(20F * brakingFactor / currentMass, 0.025D * brakeInput),
+                    Math.abs(longitudinalMotion));
+            if (speedFactor > 0D && brakingDelta > 0D) {
+                appliedBrakingLongitudinalAcceleration = -Math.signum(longitudinalMotion)
+                        * brakingDelta * speedFactor * 400D;
+                motion.x -= headingVector.x * Math.signum(longitudinalMotion) * brakingDelta;
+                motion.z -= headingVector.z * Math.signum(longitudinalMotion) * brakingDelta;
             }
         }
 
