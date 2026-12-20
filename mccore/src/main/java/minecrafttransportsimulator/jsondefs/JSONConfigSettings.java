@@ -25,8 +25,22 @@ import minecrafttransportsimulator.packloading.PackParser;
  */
 public class JSONConfigSettings {
     public ConfigGeneral general = new ConfigGeneral();
+    public ConfigGroundVehiclePhysics groundVehiclePhysics = new ConfigGroundVehiclePhysics();
     public ConfigDamage damage = new ConfigDamage();
     public ConfigFuel fuel = new ConfigFuel();
+
+    public static class ConfigGroundVehiclePhysics {
+        public JSONConfigEntry<Boolean> diagnostics = new JSONConfigEntry<>(false, "If enabled, send one GroundVehicleDynamics diagnostic chat message per second to the vehicle controller.");
+        public JSONConfigEntry<Double> lateralStiffness = new JSONConfigEntry<>(4.0D, "Cornering stiffness for the GTA IV-inspired ground vehicle tire model. Higher values build lateral force at smaller slip angles. Keep this section's values identical in server and client configs for matching movement prediction.");
+        public JSONConfigEntry<Double> maxLateralGrip = new JSONConfigEntry<>(1.0D, "Multiplier for the maximum lateral tire force.");
+        public JSONConfigEntry<Double> lateralForceRiseRate = new JSONConfigEntry<>(0.65D, "Fraction of the remaining tire lateral force applied per tick while force builds.");
+        public JSONConfigEntry<Double> lateralForceFallRate = new JSONConfigEntry<>(0.9D, "Fraction of tire lateral force removed per tick while force falls. Higher values release force faster.");
+        public JSONConfigEntry<Double> loadTransfer = new JSONConfigEntry<>(0.4D, "Multiplier for geometry-based lateral and longitudinal tire load transfer; values above 1 amplify the calculated transfer.");
+        public JSONConfigEntry<Double> fallbackCenterOfMassHeight = new JSONConfigEntry<>(0.5D, "Center-of-mass height above the wheel contact plane in blocks, used only when MTS cannot provide a contact-plane height.");
+        public JSONConfigEntry<Double> coastStability = new JSONConfigEntry<>(0.08D, "Yaw damping per tick while the throttle is released.");
+        public JSONConfigEntry<Double> understeer = new JSONConfigEntry<>(0.12D, "Reduction in front tire grip to tune understeer.");
+        public JSONConfigEntry<Double> oversteer = new JSONConfigEntry<>(0.08D, "Reduction in rear tire grip to tune oversteer.");
+    }
 
     public static class ConfigGeneral {
         public JSONConfigEntry<Boolean> generateOverrideConfigs = new JSONConfigEntry<>(false, "If true, then crafting and damage override config files, as well as language template files, will be dumped into the config folder at boot.  WARNING: this will overwrite your existing override config files!  Language files must be put into packs to function and will NOT overwrite anything.");

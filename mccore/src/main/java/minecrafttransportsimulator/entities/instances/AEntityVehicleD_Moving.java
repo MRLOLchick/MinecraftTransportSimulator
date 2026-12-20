@@ -95,6 +95,7 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
     private final Point3D serverDeltaMApplied = new Point3D();
     private final Point3D serverDeltaRApplied = new Point3D();
     private double serverDeltaPApplied;
+    private long lastGroundVehicleDiagnosticTick = Long.MIN_VALUE;
 
     private final Point3D clientDeltaM;
     private final Point3D clientDeltaR;
@@ -115,6 +116,7 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
     private final Point3D tempBoxPosition = new Point3D();
     private final Point3D normalizedGroundVelocityVector = new Point3D();
     private final Point3D normalizedGroundHeadingVector = new Point3D();
+    private final GroundVehicleDynamics groundVehicleDynamics = new GroundVehicleDynamics();
     public final List<BoundingBox> allBlockCollisionBoxes = new ArrayList<>(); //Public so we can add ground device boxes to this set.
     private AEntityE_Interactable<?> lastCollidedEntity;
     public VehicleGroundDeviceCollection groundDeviceCollective;
@@ -237,8 +239,12 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
             if (towedByConnection == null || !towedByConnection.hitchConnection.mounted) {
                 performGroundOperations();
             } else {
+                groundVehicleDynamics.reset();
                 skidSteerActive = false;
                 slipping = false;
+                if (groundVehicleDynamics.shouldEmitDiagnostics(this)) {
+                    sendGroundVehicleDiagnostic(false);
+                }
             }
             world.beginProfiling("TotalMovement", false);
             moveVehicle();
@@ -247,7 +253,11 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
             }
             world.endProfiling();
         } else {
+            groundVehicleDynamics.reset();
             skidSteerActive = false;
+            if (groundVehicleDynamics.shouldEmitDiagnostics(this)) {
+                sendGroundVehicleDiagnostic(false);
+            }
         }
         world.endProfiling();
     }
@@ -370,6 +380,12 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
     }
 
     @Override
+    public void remove() {
+        groundVehicleDynamics.reset();
+        super.remove();
+    }
+
+    @Override
     protected void updateEncompassingBox() {
         super.updateEncompassingBox();
         if (ticksExisted == 1 || updateGroundDevicesRequest || lastBlockCollisionBoxesCount != allBlockCollisionBoxes.size()) {
@@ -479,8 +495,14 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
     private void performGroundOperations() {
         //Get braking force and apply it to the motions.
         double brakingFactor = towedByConnection == null ? getBrakingForce() * brakingFactorVar.currentValue : 0;
+        double appliedBrakingLongitudinalAcceleration = 0D;
         if (brakingFactor > 0) {
             double brakingForce = 20F * brakingFactor / currentMass;
+            if (velocity > 0D && speedFactor > 0D) {
+                double longitudinalMotion = motion.x * headingVector.x + motion.z * headingVector.z;
+                appliedBrakingLongitudinalAcceleration = -Math.min(brakingForce, velocity) / velocity
+                        * longitudinalMotion * speedFactor * 400D;
+            }
             if (brakingForce > velocity) {
                 motion.x = 0;
                 motion.z = 0;
@@ -498,7 +520,16 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
         normalizedGroundVelocityVector.normalize();
         normalizedGroundHeadingVector.set(headingVector.x, 0D, headingVector.z);
         normalizedGroundHeadingVector.normalize();
-        double turningForce = getTurningForce();
+        boolean useGroundVehicleDynamics = groundVehicleDynamics.supports(this);
+        double turningForce;
+        if (useGroundVehicleDynamics) {
+            skidSteerActive = false;
+            this.turningForce = 0;
+            turningForce = 0;
+        } else {
+            groundVehicleDynamics.reset();
+            turningForce = getTurningForce();
+        }
         double dotProduct = normalizedGroundVelocityVector.dotProduct(normalizedGroundHeadingVector, true);
         //TODO having velocity in the formula here has the potential to lead to hang-ups. Use packets perhaps?
         if (skidSteerActive) {
@@ -510,63 +541,102 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
                 goingInReverse = false;
             }
         }
-        if (turningForce != 0) {
+        if (!useGroundVehicleDynamics && turningForce != 0) {
             rotation.angles.y += goingInReverse ? -turningForce : turningForce;
         }
-        //Check how much grip the wheels have.
-        float skiddingFactor = getSkiddingForce();
-        if (skiddingFactor != 0 && groundVelocity > 0.01) {
-            //Have enough grip, get angle delta between heading and motion.
-            Point3D crossProduct = normalizedGroundVelocityVector.crossProduct(normalizedGroundHeadingVector);
-            double vectorDelta = Math.toDegrees(Math.atan2(crossProduct.y, dotProduct));
-            //Check if we are backwards and adjust our delta angle if so.
-            if (goingInReverse && dotProduct < 0) {
-                if (vectorDelta >= 90) {
-                    vectorDelta = -(180 - vectorDelta);
-                } else if (vectorDelta <= -90) {
-                    vectorDelta = 180 + vectorDelta;
-                }
-            }
-            if (this.towedByConnection == null) {
-                double overSteerForce = Math.max(velocity / 4, 1);
-                if (definition.motorized.overSteerAccel != 0) {
-                    weightTransfer += ((motion.dotProduct(motion, false) - prevMotion.dotProduct(prevMotion, false)) * weightTransfer) * overSteerVar.currentValue;
-                    if (Math.abs(weightTransfer) > Math.abs(definition.motorized.overSteerAccel) && Math.abs(weightTransfer) > Math.abs(definition.motorized.overSteerDecel)) {
-                        weightTransfer = definition.motorized.overSteerAccel;
-                    } else if (Math.abs(weightTransfer) < Math.abs(definition.motorized.overSteerDecel) && weightTransfer < Math.abs(definition.motorized.overSteerAccel)) {
-                        weightTransfer = definition.motorized.overSteerDecel;
+        if (useGroundVehicleDynamics) {
+            GroundVehicleDynamics.Result result = groundVehicleDynamics.apply(this, appliedBrakingLongitudinalAcceleration);
+            rotation.angles.y = result.yawDeltaDegrees;
+            slipping = result.slipping && velocity > 0.75;
+        } else {
+            //Check how much grip the wheels have.
+            float skiddingFactor = getSkiddingForce();
+            if (skiddingFactor != 0 && groundVelocity > 0.01) {
+                //Have enough grip, get angle delta between heading and motion.
+                Point3D crossProduct = normalizedGroundVelocityVector.crossProduct(normalizedGroundHeadingVector);
+                double vectorDelta = Math.toDegrees(Math.atan2(crossProduct.y, dotProduct));
+                //Check if we are backwards and adjust our delta angle if so.
+                if (goingInReverse && dotProduct < 0) {
+                    if (vectorDelta >= 90) {
+                        vectorDelta = -(180 - vectorDelta);
+                    } else if (vectorDelta <= -90) {
+                        vectorDelta = 180 + vectorDelta;
                     }
-                } else {
-                    weightTransfer = overSteerVar.currentValue;
                 }
-                rotation.angles.y += crossProduct.y * weightTransfer + (Math.abs(crossProduct.y) * -underSteerVar.currentValue * turningForce) * overSteerForce;
-            }
-
-            //If we are offset, adjust our angle.
-            if (Math.abs(vectorDelta) > 0.001) {
-                //Get factor of how much we can correct our turning.
-                double motionFactor;
-                if (vectorDelta > skiddingFactor) {
-                    motionFactor = skiddingFactor / vectorDelta;
-                } else if (vectorDelta < -skiddingFactor) {
-                    motionFactor = -skiddingFactor / vectorDelta;
-                } else {
-                    motionFactor = 1;
+                if (this.towedByConnection == null) {
+                    double overSteerForce = Math.max(velocity / 4, 1);
+                    if (definition.motorized.overSteerAccel != 0) {
+                        weightTransfer += ((motion.dotProduct(motion, false) - prevMotion.dotProduct(prevMotion, false)) * weightTransfer) * overSteerVar.currentValue;
+                        if (Math.abs(weightTransfer) > Math.abs(definition.motorized.overSteerAccel) && Math.abs(weightTransfer) > Math.abs(definition.motorized.overSteerDecel)) {
+                            weightTransfer = definition.motorized.overSteerAccel;
+                        } else if (Math.abs(weightTransfer) < Math.abs(definition.motorized.overSteerDecel) && weightTransfer < Math.abs(definition.motorized.overSteerAccel)) {
+                            weightTransfer = definition.motorized.overSteerDecel;
+                        }
+                    } else {
+                        weightTransfer = overSteerVar.currentValue;
+                    }
+                    rotation.angles.y += crossProduct.y * weightTransfer + (Math.abs(crossProduct.y) * -underSteerVar.currentValue * turningForce) * overSteerForce;
                 }
 
-                //Apply motive changes to the vehicle based on how much we can turn it.
-                //We basically take the two components of the motion, and apply one or the other depending on
-                //how much delta the vector says we can change.
-                Point3D idealMotion = goingInReverse ? normalizedGroundHeadingVector.copy().scale(-groundVelocity) : normalizedGroundHeadingVector.copy().scale(groundVelocity);
-                idealMotion.scale(motionFactor).add(motion.x * (1 - motionFactor), 0D, motion.z * (1 - motionFactor));
-                motion.x = idealMotion.x;
-                motion.z = idealMotion.z;
+                //If we are offset, adjust our angle.
+                if (Math.abs(vectorDelta) > 0.001) {
+                    //Get factor of how much we can correct our turning.
+                    double motionFactor;
+                    if (vectorDelta > skiddingFactor) {
+                        motionFactor = skiddingFactor / vectorDelta;
+                    } else if (vectorDelta < -skiddingFactor) {
+                        motionFactor = -skiddingFactor / vectorDelta;
+                    } else {
+                        motionFactor = 1;
+                    }
 
-                //If we are slipping while turning, set the slipping variable to let other systems know.
-                //Only do this as a main vehicle.  If we are a trailer, we don't do this unless the vehicle towing us is slipping.
-                slipping = towedByConnection == null ? (world.isClient() && motionFactor != 1 && velocity > 0.75) : towedByConnection.towingVehicle.slipping;
+                    //Apply motive changes to the vehicle based on how much we can turn it.
+                    //We basically take the two components of the motion, and apply one or the other depending on
+                    //how much delta the vector says we can change.
+                    Point3D idealMotion = goingInReverse ? normalizedGroundHeadingVector.copy().scale(-groundVelocity) : normalizedGroundHeadingVector.copy().scale(groundVelocity);
+                    idealMotion.scale(motionFactor).add(motion.x * (1 - motionFactor), 0D, motion.z * (1 - motionFactor));
+                    motion.x = idealMotion.x;
+                    motion.z = idealMotion.z;
+
+                    //If we are slipping while turning, set the slipping variable to let other systems know.
+                    //Only do this as a main vehicle.  If we are a trailer, we don't do this unless the vehicle towing us is slipping.
+                    slipping = towedByConnection == null ? (world.isClient() && motionFactor != 1 && velocity > 0.75) : towedByConnection.towingVehicle.slipping;
+                }
             }
         }
+        if (groundVehicleDynamics.shouldEmitDiagnostics(this)) {
+            sendGroundVehicleDiagnostic(useGroundVehicleDynamics);
+        }
+    }
+
+    private void sendGroundVehicleDiagnostic(boolean active) {
+        if (world.isClient() || ticksExisted == lastGroundVehicleDiagnosticTick) {
+            return;
+        }
+        IWrapperEntity controller = getController();
+        if (hasUnambiguousController() && controller instanceof IWrapperPlayer && controller.isValid()
+                && allParts.contains(controller.getEntityRiding())) {
+            String message = active ? groundVehicleDynamics.getDiagnosticMessage(ticksExisted) : "GVD state=fallback";
+            if (message == null) {
+                message = "GVD state=active snapshot=unavailable";
+            }
+            IWrapperPlayer player = (IWrapperPlayer) controller;
+            player.sendPacket(new PacketPlayerChatMessage(player, LanguageSystem.SYSTEM_DEBUG, message));
+            lastGroundVehicleDiagnosticTick = ticksExisted;
+        }
+    }
+
+    private boolean hasUnambiguousController() {
+        int occupiedControllerSeats = 0;
+        for (APart part : allParts) {
+            if (part.placementDefinition.isController && part.rider != null) {
+                ++occupiedControllerSeats;
+                if (occupiedControllerSeats > 1) {
+                    return false;
+                }
+            }
+        }
+        return occupiedControllerSeats == 1;
     }
 
     /**

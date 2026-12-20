@@ -215,6 +215,25 @@ public class VehicleGroundDeviceCollection {
     }
 
     /**
+     * Gets the average local Y coordinate of the current front or rear ground-box contact reference.
+     * Returns NaN only when neither side has a contact reference.
+     */
+    public double getContactPointY(boolean front) {
+        VehicleGroundDeviceBox leftBox = front ? frontLeftGDB : rearLeftGDB;
+        VehicleGroundDeviceBox rightBox = front ? frontRightGDB : rearRightGDB;
+        boolean hasLeftPoint = leftBox.isAbleToDoGroundOperations && !leftBox.contactPoint.isZero();
+        boolean hasRightPoint = rightBox.isAbleToDoGroundOperations && !rightBox.contactPoint.isZero();
+        if (hasLeftPoint && hasRightPoint) {
+            return leftBox.contactPoint.y * 0.5D + rightBox.contactPoint.y * 0.5D;
+        } else if (hasLeftPoint) {
+            return leftBox.contactPoint.y;
+        } else if (hasRightPoint) {
+            return rightBox.contactPoint.y;
+        }
+        return Double.NaN;
+    }
+
+    /**
      * Returns true if the boxes are ready for ground calculations.  In essence, this checks for a front and back box,
      * plus a left or right box if one of those boxes aren't centered.
      */
