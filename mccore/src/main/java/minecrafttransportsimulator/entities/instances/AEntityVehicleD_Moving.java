@@ -531,7 +531,8 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
         //retain the stock path instead of receiving an incomplete wheel model.
         boolean useGroundVehicleDynamics = brakeInput > 0.01D && brakingFactor > 0D
                 && ((EntityVehicleF_Physics) this).controllerCount > 0 && towedByConnection == null
-                && groundVelocity > 0.20D && groundVehicleDynamics.supports(this);
+                && groundVelocity > 0.20D && groundDeviceCollective.groundedGroundDevices.size() >= 2
+                && groundVehicleDynamics.supports(this);
         double turningForce;
         if (useGroundVehicleDynamics) {
             skidSteerActive = false;
