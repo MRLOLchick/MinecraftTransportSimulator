@@ -534,9 +534,10 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
         }
         //Hard braking while steering can unload the rear axle and reduce its lateral grip.
         //Only grounded devices behind the vehicle's longitudinal midpoint are affected.
+        double indicatedGroundSpeed = Math.abs(axialVelocity * speedFactor * 20D);
         double brakeSlip = Math.max(0D, Math.min(1D, (brakeInput - 0.45D) / 0.55D))
-                * Math.max(0D, Math.min(1D, (velocity - 0.20D) / 0.80D))
-                * (Math.abs(turningForce) > 0.05D ? 1D : 0D);
+                * Math.max(0D, Math.min(1D, (indicatedGroundSpeed - 35D) / 50D))
+                * (!goingInReverse && Math.abs(turningForce) > 0.05D ? 1D : 0D);
         float skiddingFactor = getSkiddingForce(1D - 0.70D * brakeSlip);
         if (skiddingFactor != 0 && groundVelocity > 0.01) {
             //Have enough grip, get angle delta between heading and motion.
