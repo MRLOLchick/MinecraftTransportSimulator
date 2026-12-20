@@ -498,11 +498,16 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
         //Get braking force and apply it to the motions.
         double brakeInput = parkingBrakeVar.isActive ? MAX_BRAKE : Math.max(0D, Math.min(1D, brakeVar.currentValue));
         double brakingFactor = towedByConnection == null ? getBrakingForce() * brakingFactorVar.currentValue : 0;
+        double appliedBrakingLongitudinalAcceleration = 0D;
         if (brakingFactor > 0) {
-            //A full brake command should produce emergency-stop deceleration even on
-            //heavy vehicles whose summed wheel friction would otherwise make braking weak.
-            //0.025 blocks/tick per tick is approximately 10 m/s^2 at 20 ticks/second.
+            //MTS motion is stored in blocks/tick.  Convert the actual braking
+            //delta-v to m/s^2 for the per-wheel combined-slip model.
             double brakingForce = Math.max(20F * brakingFactor / currentMass, 0.025D * brakeInput);
+            if (velocity > 1.0E-6D && speedFactor > 0D) {
+                double longitudinalMotion = motion.x * headingVector.x + motion.z * headingVector.z;
+                appliedBrakingLongitudinalAcceleration = -Math.min(brakingForce, velocity) / velocity
+                        * longitudinalMotion * speedFactor * 400D;
+            }
             if (brakingForce > velocity) {
                 motion.x = 0;
                 motion.z = 0;
@@ -513,14 +518,30 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
             }
         }
 
-        //Add rotation based on our turning factor, and then re-set ground states.
-        //For turning, we keep turning momentum if the wheels are turned.
+        //Update ground states after braking.
         normalizedGroundVelocityVector.set(motion.x, 0D, motion.z);
         groundVelocity = normalizedGroundVelocityVector.length();
         normalizedGroundVelocityVector.normalize();
         normalizedGroundHeadingVector.set(headingVector.x, 0D, headingVector.z);
         normalizedGroundHeadingVector.normalize();
-        double turningForce = getTurningForce();
+
+        //Use the per-wheel tire model only while a supported four-wheel vehicle is
+        //actually braking under player control.  Normal driving keeps the proven MTS
+        //handling; unsupported layouts (tracks, trailers, boats, multi-axle vehicles)
+        //retain the stock path instead of receiving an incomplete wheel model.
+        boolean useGroundVehicleDynamics = brakeInput > 0.01D && brakingFactor > 0D
+                && ((EntityVehicleF_Physics) this).controllerCount > 0 && towedByConnection == null
+                && groundVelocity > 0.20D && groundVehicleDynamics.supports(this);
+        double turningForce;
+        if (useGroundVehicleDynamics) {
+            skidSteerActive = false;
+            this.turningForce = 0D;
+            turningForce = 0D;
+        } else {
+            groundVehicleDynamics.reset();
+            turningForce = getTurningForce();
+        }
+
         double dotProduct = normalizedGroundVelocityVector.dotProduct(normalizedGroundHeadingVector, true);
         //TODO having velocity in the formula here has the potential to lead to hang-ups. Use packets perhaps?
         if (skidSteerActive) {
@@ -532,17 +553,25 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
                 goingInReverse = false;
             }
         }
+
+        if (useGroundVehicleDynamics) {
+            //The tire model computes separate front/rear tire forces, load transfer,
+            //combined braking/cornering grip, and the resulting yaw moment.
+            GroundVehicleDynamics.Result result = groundVehicleDynamics.apply(this, appliedBrakingLongitudinalAcceleration);
+            rotation.angles.y += result.yawDeltaDegrees;
+            slipping = world.isClient() && result.slipping && velocity > 0.75D;
+            return;
+        }
+
+        //Fallback: preserve legacy MTS steering and grip behavior for non-car layouts.
         if (turningForce != 0) {
             rotation.angles.y += goingInReverse ? -turningForce : turningForce;
         }
+
         //Hard braking while steering can unload the rear axle and reduce its lateral grip.
-        //Only grounded devices behind the vehicle's longitudinal midpoint are affected.
-        //Use actual ground speed, not only the forward projection: during a developing
-        //drift axialVelocity falls even though the vehicle is still moving quickly.
+        //This fallback is intentionally limited to layouts that the per-wheel model cannot represent.
         double indicatedGroundSpeed = groundVelocity * speedFactor * 20D;
         double steeringInput = getSteeringAngle();
-        //The stock turning force is deliberately reduced at high speed.  It must not be
-        //used as a steering-presence test or the braking-drift effect disables itself.
         double brakeSlip = Math.max(0D, Math.min(1D, (brakeInput - 0.05D) / 0.55D))
                 * Math.max(0D, Math.min(1D, (indicatedGroundSpeed - 15D) / 55D))
                 * (!goingInReverse && Math.abs(steeringInput) > 0.01D ? 1D : 0D);
@@ -577,7 +606,6 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
 
             //If we are offset, adjust our angle.
             if (Math.abs(vectorDelta) > 0.001) {
-                //Get factor of how much we can correct our turning.
                 double motionFactor;
                 if (vectorDelta > skiddingFactor) {
                     motionFactor = skiddingFactor / vectorDelta;
@@ -587,20 +615,13 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
                     motionFactor = 1;
                 }
 
-                //Apply motive changes to the vehicle based on how much we can turn it.
-                //We basically take the two components of the motion, and apply one or the other depending on
-                //how much delta the vector says we can change.
                 Point3D idealMotion = goingInReverse ? normalizedGroundHeadingVector.copy().scale(-groundVelocity) : normalizedGroundHeadingVector.copy().scale(groundVelocity);
                 idealMotion.scale(motionFactor).add(motion.x * (1 - motionFactor), 0D, motion.z * (1 - motionFactor));
                 motion.x = idealMotion.x;
                 motion.z = idealMotion.z;
 
-                //If we are slipping while turning, set the slipping variable to let other systems know.
-                //Only do this as a main vehicle.  If we are a trailer, we don't do this unless the vehicle towing us is slipping.
                 slipping = towedByConnection == null ? (world.isClient() && motionFactor < 0.999D && velocity > 0.75D) : towedByConnection.towingVehicle.slipping;
 
-                //Play tire squeal only when the grip correction is actually saturated,
-                //rather than merely because the brake pedal is pressed.
                 if (towedByConnection == null && world.isClient() && brakeSlip > 0.15D
                         && brakingFactor > 0D && brakeInput >= 0.65D && motionFactor < 0.98D
                         && (lastBrakeSkidSoundTick == Long.MIN_VALUE || ticksExisted - lastBrakeSkidSoundTick >= 8L)) {
@@ -609,9 +630,8 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
                 }
             }
         }
-        //Apply the rear-slip velocity after the legacy MTS grip correction.  Previously
-        //the correction ran after this impulse and immediately pulled the vehicle straight,
-        //which made the effect nearly invisible at speed.
+
+        //Legacy fallback impulse for unsupported content-pack layouts.
         if (brakeSlip > 0.05D && skiddingFactor > 0D && ((EntityVehicleF_Physics) this).controllerCount > 0
                 && towedByConnection == null && groundVelocity > 0.20D
                 && groundDeviceCollective.groundedGroundDevices.size() >= 2) {
@@ -633,8 +653,7 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
             slipping = true;
         }
 
-        //A hard straight-line stop can also lock or heavily scrub the tires.
-        //Emit the same native tire-squeal cue even when the steering wheel is centered.
+        //A hard straight-line stop can also lock or heavily scrub unsupported tire layouts.
         if (towedByConnection == null && world.isClient() && brakingFactor > 0D
                 && brakeInput >= 0.65D && indicatedGroundSpeed > 25D
                 && (lastBrakeSkidSoundTick == Long.MIN_VALUE || ticksExisted - lastBrakeSkidSoundTick >= 8L)) {

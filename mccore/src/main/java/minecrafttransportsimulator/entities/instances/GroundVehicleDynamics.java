@@ -66,7 +66,6 @@ final class GroundVehicleDynamics {
     private double[] diagnosticLargestPartZ;
     private double yawRate;
     private double brakeHoldSeconds;
-    private double brakeWobblePhase;
     private long lastSkidSoundTick = Long.MIN_VALUE;
     private double previousLongitudinalSpeed;
     private double previousLateralSpeed;
@@ -133,7 +132,6 @@ final class GroundVehicleDynamics {
         previousLateralForces.clear();
         yawRate = 0D;
         brakeHoldSeconds = 0D;
-        brakeWobblePhase = 0D;
         lastSkidSoundTick = Long.MIN_VALUE;
         previousLongitudinalSpeed = 0D;
         previousLateralSpeed = 0D;
@@ -526,12 +524,6 @@ final class GroundVehicleDynamics {
         } else {
             brakeHoldSeconds = Math.max(0D, brakeHoldSeconds - DELTA_TIME * 3D);
         }
-        double brakeWobble = 0D;
-        if (brakeHoldSeconds > 0.30D) {
-            brakeWobblePhase += DELTA_TIME * Math.PI * 3.2D;
-            double brakeInstability = clamp((brakeHoldSeconds - 0.30D) / 0.65D, 0D, 1D);
-            brakeWobble = 0.16D * brakeInstability * Math.sin(brakeWobblePhase);
-        }
 
         int frontContacts = 0;
         int rearContacts = 0;
@@ -777,7 +769,7 @@ final class GroundVehicleDynamics {
                     double lateralUse = baseLateralCapacity > 0D
                             ? Math.min(1D, Math.abs(lateralForce) / baseLateralCapacity) : 0D;
                     double combinedUse = calculateCombinedUse(longitudinalUse, lateralUse);
-                    boolean wheelSlipping = Math.abs(slipAngle) > 0.30D && combinedUse >= 0.92D && Math.abs(wheelLongitudinalSpeed) > 1D;
+                    boolean wheelSlipping = Math.abs(slipAngle) > 0.12D && combinedUse >= 0.85D && Math.abs(wheelLongitudinalSpeed) > 1D;
                     diagnosticWheelData[offset + DIAGNOSTIC_LATERAL_FORCE] = lateralForce;
                     diagnosticWheelData[offset + DIAGNOSTIC_SLIP_ANGLE] = slipAngle;
                     diagnosticWheelData[offset + DIAGNOSTIC_LATERAL_USE] = lateralUse;
@@ -796,7 +788,7 @@ final class GroundVehicleDynamics {
             double lateralUse = baseLateralCapacity > 0D
                     ? Math.min(1D, Math.abs(lateralForce) / baseLateralCapacity) : 0D;
             double combinedUse = calculateCombinedUse(longitudinalUse, lateralUse);
-            if (Math.abs(slipAngle) > 0.30D && combinedUse >= 0.92D
+            if (Math.abs(slipAngle) > 0.12D && combinedUse >= 0.85D
                     && Math.abs(wheelLongitudinalSpeed) > 1D) {
                 slipping = true;
             }
@@ -826,12 +818,6 @@ final class GroundVehicleDynamics {
         double yawInertia = vehicle.currentMass
                 * ((wheelbase * wheelbase + track * track) / 12D + centerOffsetFromAxleMidpoint * centerOffsetFromAxleMidpoint
                         + centerOfMassX * centerOfMassX);
-        // Sustained hard braking can create a small alternating rear-brake imbalance.
-        // This is applied as a real yaw moment; short brake taps never build enough hold time.
-        if (brakeWobble != 0D && track > 0D && brakeDeceleration > 0D) {
-            double totalBrakeForce = vehicle.currentMass * brakeDeceleration;
-            yawMoment += totalBrakeForce * track * 0.5D * brakeWobble;
-        }
         double yawAcceleration = yawInertia > 0D ? yawMoment / yawInertia : 0D;
         yawAcceleration = Double.isFinite(yawAcceleration) ? yawAcceleration : 0D;
 
