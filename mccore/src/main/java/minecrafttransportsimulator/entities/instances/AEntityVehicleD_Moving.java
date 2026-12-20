@@ -654,7 +654,7 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
             // The supported tire solver now applies braking through each wheel's own
             // friction limit. Undo the aggregate native brake impulse to avoid braking twice.
             if (appliedBrakingDelta > 0D) {
-                double longitudinalDirection = Math.signum(motion.x * headingVector.x + motion.z * headingVector.z);
+                double longitudinalDirection = -Math.signum(appliedBrakingLongitudinalAcceleration);
                 motion.x += headingVector.x * longitudinalDirection * appliedBrakingDelta;
                 motion.z += headingVector.z * longitudinalDirection * appliedBrakingDelta;
             }
