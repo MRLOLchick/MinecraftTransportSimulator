@@ -635,9 +635,12 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
         }
 
         //Legacy fallback impulse for unsupported content-pack layouts.
-        if (brakeSlip > 0.05D && skiddingFactor > 0D && ((EntityVehicleF_Physics) this).controllerCount > 0
+        // Content packs may use unusual wheel layouts or report little lateral friction.
+        // The fallback drift assist only needs a grounded wheel contact, player steering,
+        // and braking; it must not depend on the four-corner tire model's geometry checks.
+        if (brakeSlip > 0.05D && ((EntityVehicleF_Physics) this).controllerCount > 0
                 && towedByConnection == null && groundVelocity > 0.20D
-                && groundDeviceCollective.groundedGroundDevices.size() >= 2) {
+                && !groundDeviceCollective.groundedGroundDevices.isEmpty()) {
             Point3D lateralDirection = new Point3D(0D, 1D, 0D).crossProduct(normalizedGroundHeadingVector);
             lateralDirection.normalize();
             double driftDirection = -Math.signum(steeringInput);
