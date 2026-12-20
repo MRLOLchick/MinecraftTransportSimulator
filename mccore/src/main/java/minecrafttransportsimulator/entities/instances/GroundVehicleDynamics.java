@@ -808,7 +808,6 @@ final class GroundVehicleDynamics {
         // Tire forces create the physical yaw moment, but the steering geometry also
         // defines the no-slip turn rate. Blend toward that rate so the body responds
         // promptly to steering while lateral tire slip can still override it.
-        double steeringAngle = Math.toRadians(vehicle.getSteeringAngle() * 45D);
         double targetSteeringYawRate = longitudinalSpeed * Math.tan(steeringAngle) / wheelbase;
         targetSteeringYawRate = clamp(Double.isFinite(targetSteeringYawRate) ? targetSteeringYawRate : 0D,
                 -MAX_YAW_RATE, MAX_YAW_RATE);
