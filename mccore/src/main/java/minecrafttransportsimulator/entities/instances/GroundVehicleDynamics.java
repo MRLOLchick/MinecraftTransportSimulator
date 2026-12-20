@@ -620,8 +620,8 @@ final class GroundVehicleDynamics {
         double loadTransfer = setting(config.loadTransfer.value, 0.4D, 0D, 3D);
         double fallbackCenterOfMassHeight = setting(config.fallbackCenterOfMassHeight.value, 0.5D, 0D, 10D);
         double coastStability = setting(config.coastStability.value, 0.08D, 0D, 1D);
-        double understeer = setting(config.understeer.value, 0.12D, 0D, 0.9D);
-        double oversteer = setting(config.oversteer.value, 0.08D, 0D, 0.9D);
+        double understeer = setting(config.understeer.value, 0.03D, 0D, 0.9D);
+        double oversteer = setting(config.oversteer.value, 0.06D, 0D, 0.9D);
 
         Iterator<PartGroundDevice> forceIterator = previousLateralForces.keySet().iterator();
         while (forceIterator.hasNext()) {
@@ -757,7 +757,7 @@ final class GroundVehicleDynamics {
                     double lateralUse = baseLateralCapacity > 0D
                             ? Math.min(1D, Math.abs(lateralForce) / baseLateralCapacity) : 0D;
                     double combinedUse = calculateCombinedUse(longitudinalUse, lateralUse);
-                    boolean wheelSlipping = Math.abs(slipAngle) > 0.12D && Math.abs(wheelLongitudinalSpeed) > 1D;
+                    boolean wheelSlipping = Math.abs(slipAngle) > 0.30D && combinedUse >= 0.92D && Math.abs(wheelLongitudinalSpeed) > 1D;
                     diagnosticWheelData[offset + DIAGNOSTIC_LATERAL_FORCE] = lateralForce;
                     diagnosticWheelData[offset + DIAGNOSTIC_SLIP_ANGLE] = slipAngle;
                     diagnosticWheelData[offset + DIAGNOSTIC_LATERAL_USE] = lateralUse;
