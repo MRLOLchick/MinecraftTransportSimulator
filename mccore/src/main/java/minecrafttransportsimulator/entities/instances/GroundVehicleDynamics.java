@@ -381,9 +381,12 @@ final class GroundVehicleDynamics {
                 rearAxleZ = Math.min(rearAxleZ, point.z);
             }
         }
-        if (wheelCount != 4 || !hasFrontWheel || !hasRearWheel || !hasLeftWheel || !hasRightWheel
-                || frontLeftWheelCount != 1 || frontRightWheelCount != 1
-                || rearLeftWheelCount != 1 || rearRightWheelCount != 1) {
+        // Accept multi-wheel content packs (for example 6x6 and heavy vehicles) as long
+        // as they provide at least one usable wheel in each chassis corner.  The force
+        // solver distributes each corner's normal load across all contacting wheels there.
+        if (wheelCount < 4 || !hasFrontWheel || !hasRearWheel || !hasLeftWheel || !hasRightWheel
+                || frontLeftWheelCount == 0 || frontRightWheelCount == 0
+                || rearLeftWheelCount == 0 || rearRightWheelCount == 0) {
             if (captureDiagnostics) {
                 clearDiagnosticWheelReferences();
             }
@@ -565,7 +568,7 @@ final class GroundVehicleDynamics {
             int cornerIndex = front
                     ? lateralPosition > 1.0E-4D ? LOAD_FRONT_LEFT : LOAD_FRONT_RIGHT
                     : lateralPosition > 1.0E-4D ? LOAD_REAR_LEFT : LOAD_REAR_RIGHT;
-            motiveFrictionByCorner[cornerIndex] = positiveFinite(groundDevice.motiveFrictionVar.currentValue);
+            motiveFrictionByCorner[cornerIndex] += positiveFinite(groundDevice.motiveFrictionVar.currentValue);
         }
 
         if (frontContacts + rearContacts == 0) {
@@ -683,10 +686,20 @@ final class GroundVehicleDynamics {
             diagnosticCenterOfMassHeight = centerOfMassHeight;
             diagnosticHeightFromGeometry = heightFromGeometry;
         }
-        double frontLongitudinalCapacity = motiveFrictionByCorner[LOAD_FRONT_LEFT] * normalLoadResult[LOAD_FRONT_LEFT]
-                + motiveFrictionByCorner[LOAD_FRONT_RIGHT] * normalLoadResult[LOAD_FRONT_RIGHT];
-        double rearLongitudinalCapacity = motiveFrictionByCorner[LOAD_REAR_LEFT] * normalLoadResult[LOAD_REAR_LEFT]
-                + motiveFrictionByCorner[LOAD_REAR_RIGHT] * normalLoadResult[LOAD_REAR_RIGHT];
+        // Use average longitudinal friction per corner.  Multiple wheels at one corner
+        // share that corner's normal load instead of each receiving the full axle load.
+        double frontLeftAverageMotiveFriction = frontLeftContacts > 0
+                ? motiveFrictionByCorner[LOAD_FRONT_LEFT] / frontLeftContacts : 0D;
+        double frontRightAverageMotiveFriction = frontRightContacts > 0
+                ? motiveFrictionByCorner[LOAD_FRONT_RIGHT] / frontRightContacts : 0D;
+        double rearLeftAverageMotiveFriction = rearLeftContacts > 0
+                ? motiveFrictionByCorner[LOAD_REAR_LEFT] / rearLeftContacts : 0D;
+        double rearRightAverageMotiveFriction = rearRightContacts > 0
+                ? motiveFrictionByCorner[LOAD_REAR_RIGHT] / rearRightContacts : 0D;
+        double frontLongitudinalCapacity = frontLeftAverageMotiveFriction * normalLoadResult[LOAD_FRONT_LEFT]
+                + frontRightAverageMotiveFriction * normalLoadResult[LOAD_FRONT_RIGHT];
+        double rearLongitudinalCapacity = rearLeftAverageMotiveFriction * normalLoadResult[LOAD_REAR_LEFT]
+                + rearRightAverageMotiveFriction * normalLoadResult[LOAD_REAR_RIGHT];
         double totalLongitudinalCapacity = frontLongitudinalCapacity + rearLongitudinalCapacity;
         if (!Double.isFinite(totalLongitudinalCapacity) || !Double.isFinite(frontLongitudinalCapacity)
                 || !Double.isFinite(rearLongitudinalCapacity)) {
@@ -717,7 +730,10 @@ final class GroundVehicleDynamics {
             int normalLoadIndex = front
                     ? point.x > 0D ? LOAD_FRONT_LEFT : LOAD_FRONT_RIGHT
                     : point.x > 0D ? LOAD_REAR_LEFT : LOAD_REAR_RIGHT;
-            double normalLoad = normalLoadResult[normalLoadIndex];
+            int wheelsAtCorner = normalLoadIndex == LOAD_FRONT_LEFT ? frontLeftContacts
+                    : normalLoadIndex == LOAD_FRONT_RIGHT ? frontRightContacts
+                    : normalLoadIndex == LOAD_REAR_LEFT ? rearLeftContacts : rearRightContacts;
+            double normalLoad = wheelsAtCorner > 0 ? normalLoadResult[normalLoadIndex] / wheelsAtCorner : 0D;
 
             double pointVelocityX = localVelocity.x + yawRate * (point.z - centerOfMassZ);
             double pointVelocityZ = localVelocity.z - yawRate * (point.x - centerOfMassX);
