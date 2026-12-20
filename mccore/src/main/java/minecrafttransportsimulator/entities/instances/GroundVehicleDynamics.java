@@ -841,7 +841,7 @@ final class GroundVehicleDynamics {
         double targetSteeringYawRate = longitudinalSpeed * Math.tan(steeringAngle) / wheelbase;
         targetSteeringYawRate = clamp(Double.isFinite(targetSteeringYawRate) ? targetSteeringYawRate : 0D,
                 -MAX_YAW_RATE, MAX_YAW_RATE);
-        double steeringYawAcceleration = clamp((targetSteeringYawRate - yawRate) * 0.75D, -3.5D, 3.5D);
+        double steeringYawAcceleration = clamp((targetSteeringYawRate - yawRate) * 0.15D, -1.0D, 1.0D);
         yawAcceleration += steeringYawAcceleration;
         yawAcceleration = clamp(yawAcceleration, -MAX_YAW_ACCELERATION, MAX_YAW_ACCELERATION);
         yawRate = clamp(yawRate + yawAcceleration * DELTA_TIME, -MAX_YAW_RATE, MAX_YAW_RATE);
