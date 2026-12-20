@@ -640,8 +640,8 @@ final class GroundVehicleDynamics {
         double loadTransfer = setting(config.loadTransfer.value, 0.4D, 0D, 3D);
         double fallbackCenterOfMassHeight = setting(config.fallbackCenterOfMassHeight.value, 0.5D, 0D, 10D);
         double coastStability = setting(config.coastStability.value, 0.08D, 0D, 1D);
-        double understeer = setting(config.understeer.value, 0.03D, 0D, 0.9D);
-        double oversteer = setting(config.oversteer.value, 0.06D, 0D, 0.9D);
+        double understeer = setting(config.understeer.value, 0.08D, 0D, 0.9D);
+        double oversteer = setting(config.oversteer.value, 0D, 0D, 0.9D);
 
         Iterator<PartGroundDevice> forceIterator = previousLateralForces.keySet().iterator();
         while (forceIterator.hasNext()) {
