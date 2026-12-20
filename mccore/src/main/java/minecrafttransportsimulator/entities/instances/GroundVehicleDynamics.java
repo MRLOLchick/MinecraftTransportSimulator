@@ -12,8 +12,8 @@ final class GroundVehicleDynamics {
     private static final double GRAVITY = 9.81D;
     private static final double TICKS_PER_SECOND = 20D;
     private static final double DELTA_TIME = 1D / TICKS_PER_SECOND;
-    private static final double MAX_YAW_ACCELERATION = 12D;
-    private static final double MAX_YAW_RATE = 2D;
+    private static final double MAX_YAW_ACCELERATION = 18D;
+    private static final double MAX_YAW_RATE = 2.5D;
     private static final int DIAGNOSTIC_INTERVAL_TICKS = 20;
     private static final int DIAGNOSTIC_FIELDS_PER_WHEEL = 16;
     private static final int DIAGNOSTIC_X = 0;
@@ -757,7 +757,7 @@ final class GroundVehicleDynamics {
                     double lateralUse = baseLateralCapacity > 0D
                             ? Math.min(1D, Math.abs(lateralForce) / baseLateralCapacity) : 0D;
                     double combinedUse = calculateCombinedUse(longitudinalUse, lateralUse);
-                    boolean wheelSlipping = Math.abs(slipAngle) > 0.25D && Math.abs(wheelLongitudinalSpeed) > 1D;
+                    boolean wheelSlipping = Math.abs(slipAngle) > 0.12D && Math.abs(wheelLongitudinalSpeed) > 1D;
                     diagnosticWheelData[offset + DIAGNOSTIC_LATERAL_FORCE] = lateralForce;
                     diagnosticWheelData[offset + DIAGNOSTIC_SLIP_ANGLE] = slipAngle;
                     diagnosticWheelData[offset + DIAGNOSTIC_LATERAL_USE] = lateralUse;
@@ -772,7 +772,8 @@ final class GroundVehicleDynamics {
             totalForceX += forceX;
             totalForceZ += forceZ;
             yawMoment += (point.z - centerOfMassZ) * forceX - (point.x - centerOfMassX) * forceZ;
-            if (Math.abs(slipAngle) > 0.25D && Math.abs(wheelLongitudinalSpeed) > 1D) {
+            // Report the onset of a controllable slide, not only an extreme tire breakaway.
+            if (Math.abs(slipAngle) > 0.12D && Math.abs(wheelLongitudinalSpeed) > 1D) {
                 slipping = true;
             }
         }
@@ -802,8 +803,18 @@ final class GroundVehicleDynamics {
                 * ((wheelbase * wheelbase + track * track) / 12D + centerOffsetFromAxleMidpoint * centerOffsetFromAxleMidpoint
                         + centerOfMassX * centerOfMassX);
         double yawAcceleration = yawInertia > 0D ? yawMoment / yawInertia : 0D;
-        yawAcceleration = clamp(Double.isFinite(yawAcceleration) ? yawAcceleration : 0D,
-                -MAX_YAW_ACCELERATION, MAX_YAW_ACCELERATION);
+        yawAcceleration = Double.isFinite(yawAcceleration) ? yawAcceleration : 0D;
+
+        // Tire forces create the physical yaw moment, but the steering geometry also
+        // defines the no-slip turn rate. Blend toward that rate so the body responds
+        // promptly to steering while lateral tire slip can still override it.
+        double steeringAngle = Math.toRadians(vehicle.getSteeringAngle() * 45D);
+        double targetSteeringYawRate = longitudinalSpeed * Math.tan(steeringAngle) / wheelbase;
+        targetSteeringYawRate = clamp(Double.isFinite(targetSteeringYawRate) ? targetSteeringYawRate : 0D,
+                -MAX_YAW_RATE, MAX_YAW_RATE);
+        double steeringYawAcceleration = clamp((targetSteeringYawRate - yawRate) * 1.8D, -8D, 8D);
+        yawAcceleration += steeringYawAcceleration;
+        yawAcceleration = clamp(yawAcceleration, -MAX_YAW_ACCELERATION, MAX_YAW_ACCELERATION);
         yawRate = clamp(yawRate + yawAcceleration * DELTA_TIME, -MAX_YAW_RATE, MAX_YAW_RATE);
         if (Math.abs(((AEntityVehicleE_Powered) vehicle).throttleVar.currentValue) < 0.05D) {
             yawRate *= 1D - coastStability;
