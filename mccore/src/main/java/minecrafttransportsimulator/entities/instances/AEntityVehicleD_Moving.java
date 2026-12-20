@@ -32,6 +32,7 @@ import minecrafttransportsimulator.mcinterface.IWrapperPlayer;
 import minecrafttransportsimulator.mcinterface.InterfaceManager;
 import minecrafttransportsimulator.packets.instances.PacketPlayerChatMessage;
 import minecrafttransportsimulator.packets.instances.PacketVehicleServerMovement;
+import minecrafttransportsimulator.sound.SoundInstance;
 import minecrafttransportsimulator.systems.ConfigSystem;
 import minecrafttransportsimulator.systems.LanguageSystem;
 
@@ -63,6 +64,7 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
     private int lastBlockCollisionBoxesCount;
     private int crashDebounce;
     private int blockBreakDelay;
+    private long lastBrakeSkidSoundTick = Long.MIN_VALUE;
     public double groundVelocity;
     public double turningForce;
     public double weightTransfer = 0;
@@ -494,6 +496,7 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
      */
     private void performGroundOperations() {
         //Get braking force and apply it to the motions.
+        double brakeInput = parkingBrakeVar.isActive ? MAX_BRAKE : Math.max(0D, Math.min(1D, brakeVar.currentValue));
         double brakingFactor = towedByConnection == null ? getBrakingForce() * brakingFactorVar.currentValue : 0;
         if (brakingFactor > 0) {
             double brakingForce = 20F * brakingFactor / currentMass;
@@ -531,6 +534,19 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
         }
         //Check how much grip the wheels have.
         float skiddingFactor = getSkiddingForce();
+        // Hard braking unloads the rear axle and reduces the lateral grip available to
+        // keep the vehicle aligned.  Blend this in progressively so light braking stays stable.
+        double brakeSlip = Math.max(0D, Math.min(1D, (brakeInput - 0.45D) / 0.55D))
+                * Math.max(0D, Math.min(1D, (velocity - 0.20D) / 0.80D));
+        if (brakeSlip > 0D) {
+            skiddingFactor *= (float) (1D - 0.55D * brakeSlip);
+        }
+        if (brakingFactor > 0D && brakeInput >= 0.75D && velocity > 0.25D
+                && world.isClient()
+                && (lastBrakeSkidSoundTick == Long.MIN_VALUE || ticksExisted - lastBrakeSkidSoundTick >= 8L)) {
+            InterfaceManager.soundInterface.playQuickSound(new SoundInstance(this, "wheel_skidding"));
+            lastBrakeSkidSoundTick = ticksExisted;
+        }
         if (skiddingFactor != 0 && groundVelocity > 0.01) {
             //Have enough grip, get angle delta between heading and motion.
             Point3D crossProduct = normalizedGroundVelocityVector.crossProduct(normalizedGroundHeadingVector);
