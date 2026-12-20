@@ -6,14 +6,16 @@ import java.util.Map;
 
 import minecrafttransportsimulator.baseclasses.Point3D;
 import minecrafttransportsimulator.jsondefs.JSONConfigSettings.ConfigGroundVehiclePhysics;
+import minecrafttransportsimulator.mcinterface.InterfaceManager;
+import minecrafttransportsimulator.sound.SoundInstance;
 import minecrafttransportsimulator.systems.ConfigSystem;
 
 final class GroundVehicleDynamics {
     private static final double GRAVITY = 9.81D;
     private static final double TICKS_PER_SECOND = 20D;
     private static final double DELTA_TIME = 1D / TICKS_PER_SECOND;
-    private static final double MAX_YAW_ACCELERATION = 18D;
-    private static final double MAX_YAW_RATE = 2.5D;
+    private static final double MAX_YAW_ACCELERATION = 10D;
+    private static final double MAX_YAW_RATE = 1.9D;
     private static final int DIAGNOSTIC_INTERVAL_TICKS = 20;
     private static final int DIAGNOSTIC_FIELDS_PER_WHEEL = 16;
     private static final int DIAGNOSTIC_X = 0;
@@ -63,6 +65,9 @@ final class GroundVehicleDynamics {
     private double[] diagnosticLargestPartY;
     private double[] diagnosticLargestPartZ;
     private double yawRate;
+    private double brakeHoldSeconds;
+    private double brakeWobblePhase;
+    private long lastSkidSoundTick = Long.MIN_VALUE;
     private double previousLongitudinalSpeed;
     private double previousLateralSpeed;
     private double wheelbase;
@@ -127,6 +132,9 @@ final class GroundVehicleDynamics {
     void reset() {
         previousLateralForces.clear();
         yawRate = 0D;
+        brakeHoldSeconds = 0D;
+        brakeWobblePhase = 0D;
+        lastSkidSoundTick = Long.MIN_VALUE;
         previousLongitudinalSpeed = 0D;
         previousLateralSpeed = 0D;
         hasPreviousVelocity = false;
@@ -512,6 +520,18 @@ final class GroundVehicleDynamics {
             return new Result(0D, false);
         }
         double longitudinalSpeed = localVelocity.z;
+        double brakeDeceleration = Math.abs(appliedBrakingLongitudinalAcceleration);
+        if (brakeDeceleration > 1.5D && Math.abs(longitudinalSpeed) > 4D) {
+            brakeHoldSeconds = Math.min(2D, brakeHoldSeconds + DELTA_TIME);
+        } else {
+            brakeHoldSeconds = Math.max(0D, brakeHoldSeconds - DELTA_TIME * 3D);
+        }
+        double brakeWobble = 0D;
+        if (brakeHoldSeconds > 0.30D) {
+            brakeWobblePhase += DELTA_TIME * Math.PI * 3.2D;
+            double brakeInstability = clamp((brakeHoldSeconds - 0.30D) / 0.65D, 0D, 1D);
+            brakeWobble = 0.16D * brakeInstability * Math.sin(brakeWobblePhase);
+        }
 
         int frontContacts = 0;
         int rearContacts = 0;
@@ -806,6 +826,12 @@ final class GroundVehicleDynamics {
         double yawInertia = vehicle.currentMass
                 * ((wheelbase * wheelbase + track * track) / 12D + centerOffsetFromAxleMidpoint * centerOffsetFromAxleMidpoint
                         + centerOfMassX * centerOfMassX);
+        // Sustained hard braking can create a small alternating rear-brake imbalance.
+        // This is applied as a real yaw moment; short brake taps never build enough hold time.
+        if (brakeWobble != 0D && track > 0D && brakeDeceleration > 0D) {
+            double totalBrakeForce = vehicle.currentMass * brakeDeceleration;
+            yawMoment += totalBrakeForce * track * 0.5D * brakeWobble;
+        }
         double yawAcceleration = yawInertia > 0D ? yawMoment / yawInertia : 0D;
         yawAcceleration = Double.isFinite(yawAcceleration) ? yawAcceleration : 0D;
 
@@ -815,7 +841,7 @@ final class GroundVehicleDynamics {
         double targetSteeringYawRate = longitudinalSpeed * Math.tan(steeringAngle) / wheelbase;
         targetSteeringYawRate = clamp(Double.isFinite(targetSteeringYawRate) ? targetSteeringYawRate : 0D,
                 -MAX_YAW_RATE, MAX_YAW_RATE);
-        double steeringYawAcceleration = clamp((targetSteeringYawRate - yawRate) * 1.8D, -8D, 8D);
+        double steeringYawAcceleration = clamp((targetSteeringYawRate - yawRate) * 0.75D, -3.5D, 3.5D);
         yawAcceleration += steeringYawAcceleration;
         yawAcceleration = clamp(yawAcceleration, -MAX_YAW_ACCELERATION, MAX_YAW_ACCELERATION);
         yawRate = clamp(yawRate + yawAcceleration * DELTA_TIME, -MAX_YAW_RATE, MAX_YAW_RATE);
@@ -834,6 +860,11 @@ final class GroundVehicleDynamics {
             diagnosticSlipping = slipping && vehicle.velocity > 0.75D;
             diagnosticAirborne = false;
             diagnosticSnapshotTick = vehicle.ticksExisted;
+        }
+        if (slipping && vehicle.world.isClient() && Math.abs(longitudinalSpeed) > 5D
+                && vehicle.ticksExisted - lastSkidSoundTick >= 8L) {
+            InterfaceManager.soundInterface.playQuickSound(new SoundInstance(vehicle, "wheel_skidding"));
+            lastSkidSoundTick = vehicle.ticksExisted;
         }
         clearDiagnosticWheelReferences();
         return new Result(yawDelta, slipping);
