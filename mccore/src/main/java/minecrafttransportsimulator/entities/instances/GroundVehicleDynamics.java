@@ -861,7 +861,8 @@ final class GroundVehicleDynamics {
             diagnosticAirborne = false;
             diagnosticSnapshotTick = vehicle.ticksExisted;
         }
-        if (slipping && vehicle.world.isClient() && Math.abs(longitudinalSpeed) > 5D
+        boolean tireNoise = slipping || (brakeHoldSeconds > 0.30D && brakeDeceleration > 4D);
+        if (tireNoise && vehicle.world.isClient() && Math.abs(longitudinalSpeed) > 5D
                 && (lastSkidSoundTick == Long.MIN_VALUE || vehicle.ticksExisted - lastSkidSoundTick >= 8L)) {
             InterfaceManager.soundInterface.playQuickSound(new SoundInstance(vehicle, "wheel_skidding"));
             lastSkidSoundTick = vehicle.ticksExisted;
