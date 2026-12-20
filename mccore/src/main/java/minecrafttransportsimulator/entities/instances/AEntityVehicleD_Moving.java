@@ -589,7 +589,6 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
         double brakingFactor = towedByConnection == null
                 ? getBrakingForce() * brakingFactorVar.currentValue * brakeInput : 0D;
         double appliedBrakingLongitudinalAcceleration = 0D;
-        double appliedBrakingDelta = 0D;
         if (brakingFactor > 0D && currentMass > 0D) {
             // MTS motion is stored in blocks/tick.  Apply braking only along the vehicle's
             // longitudinal axis; preserve lateral velocity so a locked tire can keep sliding.
@@ -601,7 +600,6 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
             double brakingDelta = Math.min(Math.max(20F * brakingFactor / currentMass * straightLineBrakeMultiplier,
                     0.025D * brakeInput), Math.abs(longitudinalMotion));
             if (speedFactor > 0D && brakingDelta > 0D) {
-                appliedBrakingDelta = brakingDelta;
                 appliedBrakingLongitudinalAcceleration = -Math.signum(longitudinalMotion)
                         * brakingDelta * speedFactor * 400D;
                 motion.x -= headingVector.x * Math.signum(longitudinalMotion) * brakingDelta;
@@ -650,13 +648,6 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
             //The tire model contributes only the additional yaw from tire-force imbalance.
             if (turningForce != 0D) {
                 rotation.angles.y += goingInReverse ? -turningForce : turningForce;
-            }
-            // The supported tire solver now applies braking through each wheel's own
-            // friction limit. Undo the aggregate native brake impulse to avoid braking twice.
-            if (appliedBrakingDelta > 0D) {
-                double longitudinalDirection = -Math.signum(appliedBrakingLongitudinalAcceleration);
-                motion.x += headingVector.x * longitudinalDirection * appliedBrakingDelta;
-                motion.z += headingVector.z * longitudinalDirection * appliedBrakingDelta;
             }
             GroundVehicleDynamics.Result result = groundVehicleDynamics.apply(this, appliedBrakingLongitudinalAcceleration);
             rotation.angles.y += result.yawDeltaDegrees;
