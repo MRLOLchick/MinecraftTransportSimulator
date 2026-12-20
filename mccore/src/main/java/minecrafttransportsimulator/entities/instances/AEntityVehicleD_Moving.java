@@ -545,7 +545,8 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
                 && groundDeviceCollective.groundedGroundDevices.size() >= 2) {
             //A small outward lateral impulse starts the rear slip; rear grip loss then
             //lets the stock MTS handling carry that slip instead of instantly correcting it.
-            Point3D lateralDirection = new Point3D(0D, 1D, 0D).crossProduct(normalizedGroundHeadingVector).normalize();
+            Point3D lateralDirection = new Point3D(0D, 1D, 0D).crossProduct(normalizedGroundHeadingVector);
+            lateralDirection.normalize();
             double driftDirection = -Math.signum(turningForce);
             double currentOutwardSpeed = motion.dotProduct(lateralDirection, false) * driftDirection;
             double maximumOutwardSpeed = groundVelocity * 0.30D;
