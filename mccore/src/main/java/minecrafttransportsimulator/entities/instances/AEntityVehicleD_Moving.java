@@ -539,6 +539,28 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
                 * Math.max(0D, Math.min(1D, (indicatedGroundSpeed - 35D) / 50D))
                 * (!goingInReverse && Math.abs(turningForce) > 0.05D ? 1D : 0D);
         float skiddingFactor = getSkiddingForce(1D - 0.70D * brakeSlip);
+        boolean brakeDriftApplied = false;
+        if (brakeSlip > 0.05D && skiddingFactor > 0D && controllerCount > 0
+                && towedByConnection == null && groundVelocity > 0.20D
+                && groundDeviceCollective.groundedGroundDevices.size() >= 2) {
+            //A small outward lateral impulse starts the rear slip; rear grip loss then
+            //lets the stock MTS handling carry that slip instead of instantly correcting it.
+            Point3D lateralDirection = new Point3D(0D, 1D, 0D).crossProduct(normalizedGroundHeadingVector).normalize();
+            double driftDirection = -Math.signum(turningForce);
+            double currentOutwardSpeed = motion.dotProduct(lateralDirection, false) * driftDirection;
+            double maximumOutwardSpeed = groundVelocity * 0.30D;
+            double availableOutwardSpeed = Math.max(0D, maximumOutwardSpeed - currentOutwardSpeed);
+            double lateralImpulse = Math.min(0.035D * brakeSlip, availableOutwardSpeed);
+            if (lateralImpulse > 0.0001D) {
+                motion.x += lateralDirection.x * driftDirection * lateralImpulse;
+                motion.z += lateralDirection.z * driftDirection * lateralImpulse;
+                brakeDriftApplied = true;
+                normalizedGroundVelocityVector.set(motion.x, 0D, motion.z);
+                groundVelocity = normalizedGroundVelocityVector.length();
+                normalizedGroundVelocityVector.normalize();
+                dotProduct = normalizedGroundVelocityVector.dotProduct(normalizedGroundHeadingVector, true);
+            }
+        }
         if (skiddingFactor != 0 && groundVelocity > 0.01) {
             //Have enough grip, get angle delta between heading and motion.
             Point3D crossProduct = normalizedGroundVelocityVector.crossProduct(normalizedGroundHeadingVector);
@@ -598,6 +620,14 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
                     InterfaceManager.soundInterface.playQuickSound(new SoundInstance(this, "wheel_skidding"));
                     lastBrakeSkidSoundTick = ticksExisted;
                 }
+            }
+        }
+        if (brakeDriftApplied && world.isClient() && velocity > 0.75D) {
+            slipping = true;
+            if (brakingFactor > 0D && brakeInput >= 0.65D
+                    && (lastBrakeSkidSoundTick == Long.MIN_VALUE || ticksExisted - lastBrakeSkidSoundTick >= 8L)) {
+                InterfaceManager.soundInterface.playQuickSound(new SoundInstance(this, "wheel_skidding"));
+                lastBrakeSkidSoundTick = ticksExisted;
             }
         }
     }
