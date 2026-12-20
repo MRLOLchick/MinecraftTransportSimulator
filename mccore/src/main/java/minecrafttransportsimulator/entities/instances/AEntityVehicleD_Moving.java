@@ -499,7 +499,10 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
         double brakeInput = parkingBrakeVar.isActive ? MAX_BRAKE : Math.max(0D, Math.min(1D, brakeVar.currentValue));
         double brakingFactor = towedByConnection == null ? getBrakingForce() * brakingFactorVar.currentValue : 0;
         if (brakingFactor > 0) {
-            double brakingForce = 20F * brakingFactor / currentMass;
+            //A full brake command should produce emergency-stop deceleration even on
+            //heavy vehicles whose summed wheel friction would otherwise make braking weak.
+            //0.025 blocks/tick per tick is approximately 10 m/s^2 at 20 ticks/second.
+            double brakingForce = Math.max(20F * brakingFactor / currentMass, 0.025D * brakeInput);
             if (brakingForce > velocity) {
                 motion.x = 0;
                 motion.z = 0;
@@ -627,11 +630,16 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
         }
         if (brakeDriftApplied && world.isClient() && velocity > 0.75D) {
             slipping = true;
-            if (brakingFactor > 0D && brakeInput >= 0.65D
-                    && (lastBrakeSkidSoundTick == Long.MIN_VALUE || ticksExisted - lastBrakeSkidSoundTick >= 8L)) {
-                InterfaceManager.soundInterface.playQuickSound(new SoundInstance(this, "wheel_skidding"));
-                lastBrakeSkidSoundTick = ticksExisted;
-            }
+        }
+
+        //A hard straight-line stop can also lock or heavily scrub the tires.
+        //Emit the same native tire-squeal cue even when the steering wheel is centered.
+        if (towedByConnection == null && world.isClient() && brakingFactor > 0D
+                && brakeInput >= 0.65D && indicatedGroundSpeed > 25D
+                && (lastBrakeSkidSoundTick == Long.MIN_VALUE || ticksExisted - lastBrakeSkidSoundTick >= 8L)) {
+            slipping = true;
+            InterfaceManager.soundInterface.playQuickSound(new SoundInstance(this, "wheel_skidding"));
+            lastBrakeSkidSoundTick = ticksExisted;
         }
     }
 
