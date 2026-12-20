@@ -773,7 +773,11 @@ final class GroundVehicleDynamics {
             totalForceZ += forceZ;
             yawMoment += (point.z - centerOfMassZ) * forceX - (point.x - centerOfMassX) * forceZ;
             // Report the onset of a controllable slide, not only an extreme tire breakaway.
-            if (Math.abs(slipAngle) > 0.12D && Math.abs(wheelLongitudinalSpeed) > 1D) {
+            double lateralUse = baseLateralCapacity > 0D
+                    ? Math.min(1D, Math.abs(lateralForce) / baseLateralCapacity) : 0D;
+            double combinedUse = calculateCombinedUse(longitudinalUse, lateralUse);
+            if (Math.abs(slipAngle) > 0.30D && combinedUse >= 0.92D
+                    && Math.abs(wheelLongitudinalSpeed) > 1D) {
                 slipping = true;
             }
         }
