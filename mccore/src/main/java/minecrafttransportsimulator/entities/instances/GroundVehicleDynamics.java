@@ -751,23 +751,24 @@ final class GroundVehicleDynamics {
                 reset();
                 return new Result(0D, false);
             }
-            // MTS exposes aggregate drive output, so estimate axle-wise longitudinal tire use.
-            // Braking is split front/rear for grip accounting only; longitudinal motion is still
-            // changed by the native MTS brake calculation above.
-            double axleLongitudinalCapacity = front ? frontLongitudinalCapacity : rearLongitudinalCapacity;
-            double axleLongitudinalForce = front ? frontLongitudinalForce : rearLongitudinalForce;
-            double axleUtilization = axleLongitudinalCapacity > 0D
-                    ? Math.min(1D, Math.abs(axleLongitudinalForce) / axleLongitudinalCapacity) : 0D;
-            double longitudinalForceEstimate = axleLongitudinalCapacity > 0D
-                    ? axleLongitudinalForce * longitudinalCapacity / axleLongitudinalCapacity : 0D;
+            // Allocate brake force to each contacting tire from its share of dynamic axle load.
+            // The tire's own motive friction limits the force it can transmit, so a wheel on
+            // dirt/ice loses braking grip independently of a wheel on stone or another surface.
+            double axleNormalLoad = front ? normalLoadResult[LOAD_DYNAMIC_FRONT] : normalLoadResult[LOAD_DYNAMIC_REAR];
+            double axleBrakeForce = estimatedBrakingForce * (front ? frontBrakeBias : 1D - frontBrakeBias);
+            double requestedWheelBrakeForce = axleNormalLoad > 0D
+                    ? -Math.signum(wheelLongitudinalSpeed) * axleBrakeForce * normalLoad / axleNormalLoad : 0D;
+            double frontSteeringReserve = front ? 0.65D : 1D;
+            double longitudinalForceEstimate = clamp(requestedWheelBrakeForce,
+                    -longitudinalCapacity * frontSteeringReserve, longitudinalCapacity * frontSteeringReserve);
+            double longitudinalUse = longitudinalCapacity > 0D
+                    ? Math.min(1D, Math.abs(longitudinalForceEstimate) / longitudinalCapacity) : 0D;
             // The aggregate MTS brake estimate is intentionally conservative and can
             // exceed the front axle's share of tire capacity during a hard stop.  Do not
             // interpret that estimate as a fully locked front axle: real brake systems
             // retain steering authority at the front while the rear approaches saturation.
             // Keep a minimum front lateral reserve; let rear utilization reach the friction
             // limit so braking oversteer develops at the rear rather than locking the nose.
-            double longitudinalUse = longitudinalCapacity > 0D
-                    ? (front ? Math.min(axleUtilization, 0.65D) : axleUtilization) : 0D;
             double lateralCapacity = calculateLateralCapacity(baseLateralCapacity, longitudinalUse);
             if (captureDiagnostics) {
                 int diagnosticWheelIndex = findDiagnosticWheelIndex(groundDevice);
@@ -812,8 +813,8 @@ final class GroundVehicleDynamics {
                 }
             }
 
-            double forceX = lateralForce * wheelCos;
-            double forceZ = -lateralForce * wheelSin;
+            double forceX = lateralForce * wheelCos + longitudinalForceEstimate * wheelSin;
+            double forceZ = -lateralForce * wheelSin + longitudinalForceEstimate * wheelCos;
             totalForceX += forceX;
             totalForceZ += forceZ;
             yawMoment += (point.z - centerOfMassZ) * forceX - (point.x - centerOfMassX) * forceZ;
