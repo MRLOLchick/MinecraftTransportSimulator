@@ -593,8 +593,12 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
             // MTS motion is stored in blocks/tick.  Apply braking only along the vehicle's
             // longitudinal axis; preserve lateral velocity so a locked tire can keep sliding.
             double longitudinalMotion = motion.x * headingVector.x + motion.z * headingVector.z;
-            double brakingDelta = Math.min(Math.max(20F * brakingFactor / currentMass, 0.025D * brakeInput),
-                    Math.abs(longitudinalMotion));
+            // Give straight-line emergency braking a modest boost without damping lateral
+            // velocity. Once the driver steers, retain the normal brake force so the
+            // existing tire model can still develop a controllable slide.
+            double straightLineBrakeMultiplier = Math.abs(getSteeringAngle()) <= 0.05D ? 1.35D : 1D;
+            double brakingDelta = Math.min(Math.max(20F * brakingFactor / currentMass * straightLineBrakeMultiplier,
+                    0.025D * brakeInput), Math.abs(longitudinalMotion));
             if (speedFactor > 0D && brakingDelta > 0D) {
                 appliedBrakingLongitudinalAcceleration = -Math.signum(longitudinalMotion)
                         * brakingDelta * speedFactor * 400D;
