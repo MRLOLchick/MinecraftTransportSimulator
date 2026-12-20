@@ -596,7 +596,7 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
             // Increase the effective tire braking force while preserving lateral motion.
             // This improves ordinary straight-line stopping as well as braking in a turn;
             // the slightly higher straight-line value avoids unnecessarily weak normal stops.
-            double brakeGripMultiplier = Math.abs(getSteeringAngle()) <= 0.05D ? 1.9D : 1.7D;
+            double brakeGripMultiplier = Math.abs(getSteeringAngle()) <= 0.05D ? 3.8D : 3.4D;
             double brakingDelta = Math.min(Math.max(20F * brakingFactor / currentMass * brakeGripMultiplier,
                     0.025D * brakeInput), Math.abs(longitudinalMotion));
             if (speedFactor > 0D && brakingDelta > 0D) {
