@@ -532,21 +532,12 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
         if (turningForce != 0) {
             rotation.angles.y += goingInReverse ? -turningForce : turningForce;
         }
-        //Check how much grip the wheels have.
-        float skiddingFactor = getSkiddingForce();
-        // Hard braking unloads the rear axle and reduces the lateral grip available to
-        // keep the vehicle aligned.  Blend this in progressively so light braking stays stable.
+        //Hard braking while steering can unload the rear axle and reduce its lateral grip.
+        //Only grounded devices behind the vehicle's longitudinal midpoint are affected.
         double brakeSlip = Math.max(0D, Math.min(1D, (brakeInput - 0.45D) / 0.55D))
-                * Math.max(0D, Math.min(1D, (velocity - 0.20D) / 0.80D));
-        if (brakeSlip > 0D) {
-            skiddingFactor *= (float) (1D - 0.55D * brakeSlip);
-        }
-        if (brakingFactor > 0D && brakeInput >= 0.75D && velocity > 0.25D
-                && world.isClient()
-                && (lastBrakeSkidSoundTick == Long.MIN_VALUE || ticksExisted - lastBrakeSkidSoundTick >= 8L)) {
-            InterfaceManager.soundInterface.playQuickSound(new SoundInstance(this, "wheel_skidding"));
-            lastBrakeSkidSoundTick = ticksExisted;
-        }
+                * Math.max(0D, Math.min(1D, (velocity - 0.20D) / 0.80D))
+                * (Math.abs(turningForce) > 0.05D ? 1D : 0D);
+        float skiddingFactor = getSkiddingForce(1D - 0.70D * brakeSlip);
         if (skiddingFactor != 0 && groundVelocity > 0.01) {
             //Have enough grip, get angle delta between heading and motion.
             Point3D crossProduct = normalizedGroundVelocityVector.crossProduct(normalizedGroundHeadingVector);
@@ -596,7 +587,16 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
 
                 //If we are slipping while turning, set the slipping variable to let other systems know.
                 //Only do this as a main vehicle.  If we are a trailer, we don't do this unless the vehicle towing us is slipping.
-                slipping = towedByConnection == null ? (world.isClient() && motionFactor != 1 && velocity > 0.75) : towedByConnection.towingVehicle.slipping;
+                slipping = towedByConnection == null ? (world.isClient() && motionFactor < 0.999D && velocity > 0.75D) : towedByConnection.towingVehicle.slipping;
+
+                //Play tire squeal only when the grip correction is actually saturated,
+                //rather than merely because the brake pedal is pressed.
+                if (towedByConnection == null && world.isClient() && brakeSlip > 0.15D
+                        && brakingFactor > 0D && brakeInput >= 0.65D && motionFactor < 0.98D
+                        && (lastBrakeSkidSoundTick == Long.MIN_VALUE || ticksExisted - lastBrakeSkidSoundTick >= 8L)) {
+                    InterfaceManager.soundInterface.playQuickSound(new SoundInstance(this, "wheel_skidding"));
+                    lastBrakeSkidSoundTick = ticksExisted;
+                }
             }
         }
     }
@@ -657,11 +657,27 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
      * device calculations should be applied due to said devices being in
      * contact with the ground.
      */
-    private float getSkiddingForce() {
+    private float getSkiddingForce(double rearGripMultiplier) {
         float skiddingFactor = 0;
-        //First check grounded ground devices.
+        double furthestFrontPoint = Double.NEGATIVE_INFINITY;
+        double furthestRearPoint = Double.POSITIVE_INFINITY;
+
+        //Find the actual longitudinal span of grounded devices.  This avoids assuming
+        //that every content pack places its vehicle origin at the axle midpoint.
         for (PartGroundDevice groundDevice : groundDeviceCollective.groundedGroundDevices) {
-            skiddingFactor += groundDevice.lateralFrictionVar.currentValue;
+            furthestFrontPoint = Math.max(furthestFrontPoint, groundDevice.wheelbasePoint.z);
+            furthestRearPoint = Math.min(furthestRearPoint, groundDevice.wheelbasePoint.z);
+        }
+        double axleMidpoint = (furthestFrontPoint + furthestRearPoint) / 2D;
+        boolean hasFrontAndRearAxles = furthestFrontPoint - furthestRearPoint > 0.25D;
+
+        //Reduce only rear lateral grip during a hard, steered braking event.
+        for (PartGroundDevice groundDevice : groundDeviceCollective.groundedGroundDevices) {
+            double deviceGrip = groundDevice.lateralFrictionVar.currentValue;
+            if (hasFrontAndRearAxles && groundDevice.wheelbasePoint.z < axleMidpoint) {
+                deviceGrip *= rearGripMultiplier;
+            }
+            skiddingFactor += deviceGrip;
         }
 
         //Now check if any collision boxes are in liquid.  Needed for maritime vehicles.
