@@ -683,17 +683,22 @@ final class GroundVehicleDynamics {
             diagnosticCenterOfMassHeight = centerOfMassHeight;
             diagnosticHeightFromGeometry = heightFromGeometry;
         }
-        double totalLongitudinalCapacity = 0D;
-        for (int cornerIndex = 0; cornerIndex < 4; ++cornerIndex) {
-            totalLongitudinalCapacity += motiveFrictionByCorner[cornerIndex] * normalLoadResult[cornerIndex];
-        }
-        if (!Double.isFinite(totalLongitudinalCapacity)) {
+        double frontLongitudinalCapacity = motiveFrictionByCorner[LOAD_FRONT_LEFT] * normalLoadResult[LOAD_FRONT_LEFT]
+                + motiveFrictionByCorner[LOAD_FRONT_RIGHT] * normalLoadResult[LOAD_FRONT_RIGHT];
+        double rearLongitudinalCapacity = motiveFrictionByCorner[LOAD_REAR_LEFT] * normalLoadResult[LOAD_REAR_LEFT]
+                + motiveFrictionByCorner[LOAD_REAR_RIGHT] * normalLoadResult[LOAD_REAR_RIGHT];
+        double totalLongitudinalCapacity = frontLongitudinalCapacity + rearLongitudinalCapacity;
+        if (!Double.isFinite(totalLongitudinalCapacity) || !Double.isFinite(frontLongitudinalCapacity)
+                || !Double.isFinite(rearLongitudinalCapacity)) {
             reset();
             return new Result(0D, false);
         }
-        double longitudinalUtilization = totalLongitudinalCapacity > 0D
-                ? Math.min(1D, Math.abs(estimatedNetLongitudinalForce) / totalLongitudinalCapacity) : 0D;
-        double vehicleForwardLongitudinalForce = estimatedNetLongitudinalForce * travelDirection;
+        //Passenger-car brake systems are front biased.  Dynamic load transfer reduces
+        //rear axle capacity, so the fixed brake split naturally saturates the rear tires
+        //earlier during hard stops instead of treating all four tires as one grip pool.
+        double frontBrakeBias = setting(config.frontBrakeBias.value, 0.68D, 0.5D, 0.9D);
+        double frontLongitudinalForce = estimatedPropulsionForce * 0.5D - estimatedBrakingForce * frontBrakeBias;
+        double rearLongitudinalForce = estimatedPropulsionForce * 0.5D - estimatedBrakingForce * (1D - frontBrakeBias);
 
         double steeringAngle = Math.toRadians(vehicle.getSteeringAngle() * 45D);
         double steeringSin = Math.sin(steeringAngle);
@@ -730,11 +735,16 @@ final class GroundVehicleDynamics {
                 reset();
                 return new Result(0D, false);
             }
-            // MTS exposes aggregate drive force only. Distribute this estimate by each contact's capacity
-            // for grip accounting; it is not applied again to vehicle motion.
-            double longitudinalForceEstimate = longitudinalCapacity * longitudinalUtilization
-                    * Math.signum(vehicleForwardLongitudinalForce);
-            double longitudinalUse = longitudinalCapacity > 0D ? longitudinalUtilization : 0D;
+            // MTS exposes aggregate drive output, so estimate axle-wise longitudinal tire use.
+            // Braking is split front/rear for grip accounting only; longitudinal motion is still
+            // changed by the native MTS brake calculation above.
+            double axleLongitudinalCapacity = front ? frontLongitudinalCapacity : rearLongitudinalCapacity;
+            double axleLongitudinalForce = front ? frontLongitudinalForce : rearLongitudinalForce;
+            double axleUtilization = axleLongitudinalCapacity > 0D
+                    ? Math.min(1D, Math.abs(axleLongitudinalForce) / axleLongitudinalCapacity) : 0D;
+            double longitudinalForceEstimate = axleLongitudinalCapacity > 0D
+                    ? axleLongitudinalForce * longitudinalCapacity / axleLongitudinalCapacity : 0D;
+            double longitudinalUse = longitudinalCapacity > 0D ? axleUtilization : 0D;
             double lateralCapacity = calculateLateralCapacity(baseLateralCapacity, longitudinalUse);
             if (captureDiagnostics) {
                 int diagnosticWheelIndex = findDiagnosticWheelIndex(groundDevice);
