@@ -537,36 +537,17 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
         }
         //Hard braking while steering can unload the rear axle and reduce its lateral grip.
         //Only grounded devices behind the vehicle's longitudinal midpoint are affected.
-        double indicatedGroundSpeed = Math.abs(axialVelocity * speedFactor * 20D);
-        //Build rear-axle slip progressively: even moderate braking while cornering
-        //can unload the rear tires; stronger braking and speed increase the effect.
+        //Use actual ground speed, not only the forward projection: during a developing
+        //drift axialVelocity falls even though the vehicle is still moving quickly.
+        double indicatedGroundSpeed = groundVelocity * speedFactor * 20D;
+        double steeringInput = getSteeringAngle();
+        //The stock turning force is deliberately reduced at high speed.  It must not be
+        //used as a steering-presence test or the braking-drift effect disables itself.
         double brakeSlip = Math.max(0D, Math.min(1D, (brakeInput - 0.05D) / 0.55D))
                 * Math.max(0D, Math.min(1D, (indicatedGroundSpeed - 15D) / 55D))
-                * (!goingInReverse && Math.abs(turningForce) > 0.01D ? 1D : 0D);
+                * (!goingInReverse && Math.abs(steeringInput) > 0.01D ? 1D : 0D);
         float skiddingFactor = getSkiddingForce(1D - 0.90D * brakeSlip);
         boolean brakeDriftApplied = false;
-        if (brakeSlip > 0.05D && skiddingFactor > 0D && ((EntityVehicleF_Physics) this).controllerCount > 0
-                && towedByConnection == null && groundVelocity > 0.20D
-                && groundDeviceCollective.groundedGroundDevices.size() >= 2) {
-            //A small outward lateral impulse starts the rear slip; rear grip loss then
-            //lets the stock MTS handling carry that slip instead of instantly correcting it.
-            Point3D lateralDirection = new Point3D(0D, 1D, 0D).crossProduct(normalizedGroundHeadingVector);
-            lateralDirection.normalize();
-            double driftDirection = -Math.signum(turningForce);
-            double currentOutwardSpeed = motion.dotProduct(lateralDirection, false) * driftDirection;
-            double maximumOutwardSpeed = groundVelocity * 0.45D;
-            double availableOutwardSpeed = Math.max(0D, maximumOutwardSpeed - currentOutwardSpeed);
-            double lateralImpulse = Math.min(0.12D * brakeSlip, availableOutwardSpeed);
-            if (lateralImpulse > 0.0001D) {
-                motion.x += lateralDirection.x * driftDirection * lateralImpulse;
-                motion.z += lateralDirection.z * driftDirection * lateralImpulse;
-                brakeDriftApplied = true;
-                normalizedGroundVelocityVector.set(motion.x, 0D, motion.z);
-                groundVelocity = normalizedGroundVelocityVector.length();
-                normalizedGroundVelocityVector.normalize();
-                dotProduct = normalizedGroundVelocityVector.dotProduct(normalizedGroundHeadingVector, true);
-            }
-        }
         if (skiddingFactor != 0 && groundVelocity > 0.01) {
             //Have enough grip, get angle delta between heading and motion.
             Point3D crossProduct = normalizedGroundVelocityVector.crossProduct(normalizedGroundHeadingVector);
@@ -626,6 +607,26 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
                     InterfaceManager.soundInterface.playQuickSound(new SoundInstance(this, "wheel_skidding"));
                     lastBrakeSkidSoundTick = ticksExisted;
                 }
+            }
+        }
+        //Apply the rear-slip velocity after the legacy MTS grip correction.  Previously
+        //the correction ran after this impulse and immediately pulled the vehicle straight,
+        //which made the effect nearly invisible at speed.
+        if (brakeSlip > 0.05D && skiddingFactor > 0D && ((EntityVehicleF_Physics) this).controllerCount > 0
+                && towedByConnection == null && groundVelocity > 0.20D
+                && groundDeviceCollective.groundedGroundDevices.size() >= 2) {
+            Point3D lateralDirection = new Point3D(0D, 1D, 0D).crossProduct(normalizedGroundHeadingVector);
+            lateralDirection.normalize();
+            double driftDirection = -Math.signum(steeringInput);
+            double currentOutwardSpeed = motion.dotProduct(lateralDirection, false) * driftDirection;
+            double maximumOutwardSpeed = groundVelocity * 0.45D;
+            double availableOutwardSpeed = Math.max(0D, maximumOutwardSpeed - currentOutwardSpeed);
+            double lateralImpulse = Math.min(0.12D * brakeSlip, availableOutwardSpeed);
+            if (lateralImpulse > 0.0001D) {
+                motion.x += lateralDirection.x * driftDirection * lateralImpulse;
+                motion.z += lateralDirection.z * driftDirection * lateralImpulse;
+                brakeDriftApplied = true;
+                groundVelocity = Math.hypot(motion.x, motion.z);
             }
         }
         if (brakeDriftApplied && world.isClient() && velocity > 0.75D) {
