@@ -540,7 +540,7 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
                 * (!goingInReverse && Math.abs(turningForce) > 0.05D ? 1D : 0D);
         float skiddingFactor = getSkiddingForce(1D - 0.70D * brakeSlip);
         boolean brakeDriftApplied = false;
-        if (brakeSlip > 0.05D && skiddingFactor > 0D && controllerCount > 0
+        if (brakeSlip > 0.05D && skiddingFactor > 0D && ((EntityVehicleF_Physics) this).controllerCount > 0
                 && towedByConnection == null && groundVelocity > 0.20D
                 && groundDeviceCollective.groundedGroundDevices.size() >= 2) {
             //A small outward lateral impulse starts the rear slip; rear grip loss then
