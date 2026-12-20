@@ -535,6 +535,9 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
             lastBrakeMarkPositions.clear();
             return;
         }
+        if (velocity > 0.75D) {
+            slipping = true;
+        }
 
         if (lastBrakeSkidSoundTick == Long.MIN_VALUE || ticksExisted - lastBrakeSkidSoundTick >= 7L) {
             SoundInstance sound = new SoundInstance(this, "wheel_skidding");
