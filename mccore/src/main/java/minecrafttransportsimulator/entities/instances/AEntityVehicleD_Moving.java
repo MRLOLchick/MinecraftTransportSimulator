@@ -492,7 +492,6 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
      * and turning for applications independent of vehicle-specific
      * movement.  Must come AFTER force calculations as it depends on motions.
      */
-    
     private void performGroundOperations() {
         //Get braking force and apply it to the motions.
         double brakingFactor = towedByConnection == null ? getBrakingForce() * brakingFactorVar.currentValue : 0;
