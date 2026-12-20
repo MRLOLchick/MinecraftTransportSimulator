@@ -546,7 +546,7 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
         }
         if (useGroundVehicleDynamics) {
             GroundVehicleDynamics.Result result = groundVehicleDynamics.apply(this, appliedBrakingLongitudinalAcceleration);
-            rotation.angles.y = result.yawDeltaDegrees;
+            rotation.angles.y += result.yawDeltaDegrees;
             slipping = result.slipping && velocity > 0.75;
         } else {
             //Check how much grip the wheels have.
