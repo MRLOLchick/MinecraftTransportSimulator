@@ -744,7 +744,14 @@ final class GroundVehicleDynamics {
                     ? Math.min(1D, Math.abs(axleLongitudinalForce) / axleLongitudinalCapacity) : 0D;
             double longitudinalForceEstimate = axleLongitudinalCapacity > 0D
                     ? axleLongitudinalForce * longitudinalCapacity / axleLongitudinalCapacity : 0D;
-            double longitudinalUse = longitudinalCapacity > 0D ? axleUtilization : 0D;
+            // The aggregate MTS brake estimate is intentionally conservative and can
+            // exceed the front axle's share of tire capacity during a hard stop.  Do not
+            // interpret that estimate as a fully locked front axle: real brake systems
+            // retain steering authority at the front while the rear approaches saturation.
+            // Keep a minimum front lateral reserve; let rear utilization reach the friction
+            // limit so braking oversteer develops at the rear rather than locking the nose.
+            double longitudinalUse = longitudinalCapacity > 0D
+                    ? (front ? Math.min(axleUtilization, 0.65D) : axleUtilization) : 0D;
             double lateralCapacity = calculateLateralCapacity(baseLateralCapacity, longitudinalUse);
             if (captureDiagnostics) {
                 int diagnosticWheelIndex = findDiagnosticWheelIndex(groundDevice);
