@@ -1,7 +1,9 @@
 package minecrafttransportsimulator.entities.instances;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import minecrafttransportsimulator.baseclasses.BezierCurve;
@@ -24,6 +26,7 @@ import minecrafttransportsimulator.items.instances.ItemVehicle;
 import minecrafttransportsimulator.jsondefs.JSONCollisionBox;
 import minecrafttransportsimulator.jsondefs.JSONCollisionGroup;
 import minecrafttransportsimulator.jsondefs.JSONCollisionGroup.CollisionType;
+import minecrafttransportsimulator.jsondefs.JSONParticle;
 import minecrafttransportsimulator.mcinterface.AWrapperWorld;
 import minecrafttransportsimulator.mcinterface.IWrapperEntity;
 import minecrafttransportsimulator.mcinterface.IWrapperItemStack;
@@ -65,6 +68,8 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
     private int crashDebounce;
     private int blockBreakDelay;
     private long lastBrakeSkidSoundTick = Long.MIN_VALUE;
+    private final Map<PartGroundDevice, Point3D> lastBrakeMarkPositions = new HashMap<>();
+    private static final JSONParticle BRAKE_SKID_MARK_PARTICLE = createBrakeSkidMarkParticle();
     public double groundVelocity;
     public double turningForce;
     public double weightTransfer = 0;
@@ -489,6 +494,85 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
         return null;
     }
 
+    private static JSONParticle createBrakeSkidMarkParticle() {
+        JSONParticle particle = new JSONParticle();
+        particle.type = JSONParticle.ParticleType.GENERIC;
+        particle.spawningOrientation = JSONParticle.ParticleSpawningOrientation.TRAIL;
+        particle.renderingOrientation = JSONParticle.ParticleRenderingOrientation.FIXED;
+        particle.duration = 1200;
+        particle.texture = "mts:textures/particles/tire_mark.png";
+        particle.scale = new Point3D(0.16D, 0.16D, 1D);
+        particle.transparency = 0.78F;
+        particle.hitboxSize = 0.01F;
+        particle.ignoreCollision = true;
+        return particle;
+    }
+
+    /**
+     * Adds the visual and audio feedback for a hard emergency stop.
+     * Wheel angular motion is frozen on clients only; server-side wheel
+     * damage and the underlying MTS braking physics remain untouched.
+     */
+    private void updateEmergencyBrakeEffects(double brakeInput, double brakingFactor) {
+        double indicatedGroundSpeed = groundVelocity * speedFactor * 20D;
+        boolean brakeLocked = world.isClient() && brakeInput >= 0.85D && brakingFactor > 0D
+                && indicatedGroundSpeed >= 8D && !groundDeviceCollective.groundedGroundDevices.isEmpty();
+
+        for (APart part : allParts) {
+            if (part instanceof PartGroundDevice) {
+                PartGroundDevice groundDevice = (PartGroundDevice) part;
+                if (groundDevice.definition.ground.isWheel) {
+                    groundDevice.skipAngularCalcs = brakeLocked
+                            && groundDeviceCollective.groundedGroundDevices.contains(groundDevice);
+                    if (groundDevice.skipAngularCalcs) {
+                        groundDevice.angularVelocity = 0D;
+                    }
+                }
+            }
+        }
+
+        if (!brakeLocked) {
+            lastBrakeMarkPositions.clear();
+            return;
+        }
+
+        if (lastBrakeSkidSoundTick == Long.MIN_VALUE || ticksExisted - lastBrakeSkidSoundTick >= 7L) {
+            SoundInstance sound = new SoundInstance(this, "wheel_skidding");
+            sound.volume = (float) Math.min(1D, 0.45D + brakeInput * 0.55D);
+            sound.pitch = (float) Math.max(0.82D, Math.min(1.08D, 0.86D + indicatedGroundSpeed / 180D));
+            InterfaceManager.soundInterface.playQuickSound(sound);
+            lastBrakeSkidSoundTick = ticksExisted;
+        }
+
+        lastBrakeMarkPositions.keySet().removeIf(device ->
+                !groundDeviceCollective.groundedGroundDevices.contains(device));
+        for (PartGroundDevice wheel : groundDeviceCollective.groundedGroundDevices) {
+            if (!wheel.definition.ground.isWheel || !wheel.isActiveVar.isActive || wheel.isSpareVar.isActive) {
+                continue;
+            }
+
+            Point3D markPosition = wheel.position.copy();
+            markPosition.y -= wheel.getHeight() * 0.5D - 0.012D;
+            Point3D previousPosition = lastBrakeMarkPositions.get(wheel);
+            if (previousPosition == null) {
+                lastBrakeMarkPositions.put(wheel, markPosition);
+                continue;
+            }
+
+            Point3D trailDelta = markPosition.copy().subtract(previousPosition);
+            trailDelta.y = 0D;
+            double trailLength = trailDelta.length();
+            if (trailLength >= 0.35D) {
+                Point3D trailPosition = previousPosition.copy().interpolate(markPosition, 0.5D);
+                EntityParticle mark = new EntityParticle(this, BRAKE_SKID_MARK_PARTICLE,
+                        trailPosition, trailDelta.getAngles(true), null);
+                mark.setTrailSegmentLength(trailLength);
+                world.addEntity(mark);
+                previousPosition.set(markPosition);
+            }
+        }
+    }
+
     /**
      * Method block for ground operations.  This does braking force
      * and turning for applications independent of vehicle-specific
@@ -563,6 +647,7 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
             GroundVehicleDynamics.Result result = groundVehicleDynamics.apply(this, appliedBrakingLongitudinalAcceleration);
             rotation.angles.y += result.yawDeltaDegrees;
             slipping = world.isClient() && result.slipping && velocity > 0.75D;
+            updateEmergencyBrakeEffects(brakeInput, brakingFactor);
 
             // Apply the same content-pack-independent brake drift assist on supported
             // vehicles. Previously this code path returned before the fallback impulse,
@@ -653,12 +738,6 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
 
                 slipping = towedByConnection == null ? (world.isClient() && motionFactor < 0.999D && velocity > 0.75D) : towedByConnection.towingVehicle.slipping;
 
-                if (towedByConnection == null && world.isClient() && brakeSlip > 0.15D
-                        && brakingFactor > 0D && brakeInput >= 0.65D && motionFactor < 0.98D
-                        && (lastBrakeSkidSoundTick == Long.MIN_VALUE || ticksExisted - lastBrakeSkidSoundTick >= 8L)) {
-                    InterfaceManager.soundInterface.playQuickSound(new SoundInstance(this, "wheel_skidding"));
-                    lastBrakeSkidSoundTick = ticksExisted;
-                }
             }
         }
 
@@ -686,15 +765,8 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
         if (brakeDriftApplied && world.isClient() && velocity > 0.75D) {
             slipping = true;
         }
+        updateEmergencyBrakeEffects(brakeInput, brakingFactor);
 
-        //A hard straight-line stop can also lock or heavily scrub unsupported tire layouts.
-        if (towedByConnection == null && world.isClient() && brakingFactor > 0D
-                && brakeInput >= 0.65D && indicatedGroundSpeed > 25D
-                && (lastBrakeSkidSoundTick == Long.MIN_VALUE || ticksExisted - lastBrakeSkidSoundTick >= 8L)) {
-            slipping = true;
-            InterfaceManager.soundInterface.playQuickSound(new SoundInstance(this, "wheel_skidding"));
-            lastBrakeSkidSoundTick = ticksExisted;
-        }
     }
 
     private void sendGroundVehicleDiagnostic(boolean active) {
