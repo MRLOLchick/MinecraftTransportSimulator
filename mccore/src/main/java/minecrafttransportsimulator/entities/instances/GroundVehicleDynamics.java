@@ -331,12 +331,12 @@ final class GroundVehicleDynamics {
                 if (!groundDevice.isActiveVar.isActive || groundDevice.isSpareVar.isActive) {
                     continue;
                 }
+                // Some content packs add auxiliary ground devices (skids, floats,
+                // or decorative/non-wheel contacts) alongside ordinary wheels. Ignore
+                // those devices instead of rejecting the entire vehicle's tire model.
                 if (!groundDevice.definition.ground.isWheel || groundDevice.definition.ground.isTread
                         || groundDevice.definition.ground.canFloat) {
-                    if (captureDiagnostics) {
-                        clearDiagnosticWheelReferences();
-                    }
-                    return false;
+                    continue;
                 }
                 Point3D point = groundDevice.wheelbasePoint;
                 if (!Double.isFinite(point.x) || !Double.isFinite(point.y) || !Double.isFinite(point.z)
@@ -1152,7 +1152,9 @@ final class GroundVehicleDynamics {
     }
 
     private static boolean isUsableContact(PartGroundDevice groundDevice) {
-        return groundDevice.isValid && groundDevice.isActiveVar.isActive && !groundDevice.isSpareVar.isActive;
+        return groundDevice.isValid && groundDevice.isActiveVar.isActive && !groundDevice.isSpareVar.isActive
+                && groundDevice.definition.ground.isWheel && !groundDevice.definition.ground.isTread
+                && !groundDevice.definition.ground.canFloat;
     }
 
     private static double positiveFinite(double value) {
