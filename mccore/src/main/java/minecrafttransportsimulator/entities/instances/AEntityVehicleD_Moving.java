@@ -919,6 +919,17 @@ private void performLegacyGroundOperations() {
 
         //Now check if any collision boxes are in liquid.  Needed for maritime vehicles.
         skiddingFactor += 0.5D * groundDeviceCollective.getNumberBoxesInLiquid();
+
+        //The Labrador's pack-defined tire friction is unusually low for its road
+        //vehicle role.  The legacy MTS solver interprets the sum as a maximum
+        //heading-to-velocity correction angle (degrees), so the raw values make
+        //the vehicle behave as if it were driving on ice even at parking speeds.
+        //Raise lateral grip only; motive friction, braking torque, steering
+        //geometry, and the ability to slide beyond the grip limit remain native.
+        String vehicleSystemName = definition.systemName == null ? "" : definition.systemName;
+        if (vehicleSystemName.toLowerCase(java.util.Locale.ROOT).contains("labrador")) {
+            skiddingFactor *= 2.25D;
+        }
         return skiddingFactor > 0 ? skiddingFactor : 0;
     }
 
