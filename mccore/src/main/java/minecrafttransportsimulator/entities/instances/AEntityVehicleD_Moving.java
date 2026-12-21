@@ -590,21 +590,32 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
                 ? getBrakingForce() * brakingFactorVar.currentValue * brakeInput : 0D;
         double appliedBrakingLongitudinalAcceleration = 0D;
         if (brakingFactor > 0D && currentMass > 0D && speedFactor > 0D) {
-            // Brake force must oppose the actual ground-velocity vector, not only the
-            // vehicle's forward axis. Otherwise a car whose heading is nearly 90 degrees
-            // to its motion can retain sideways speed forever while the brake is held.
             double longitudinalMotion = motion.x * headingVector.x + motion.z * headingVector.z;
-            double horizontalSpeed = Math.hypot(motion.x, motion.z);
             double brakeGripMultiplier = Math.abs(getSteeringAngle()) <= 0.05D ? 3.8D : 3.4D;
-            double brakingDelta = Math.min(Math.max(20F * brakingFactor / currentMass * brakeGripMultiplier,
-                    0.025D * brakeInput), horizontalSpeed);
-            if (brakingDelta > 0D && horizontalSpeed > 0D) {
-                double motionScale = brakingDelta / horizontalSpeed;
-                motion.x -= motion.x * motionScale;
-                motion.z -= motion.z * motionScale;
-                // The tire model uses this value only for longitudinal grip accounting.
-                appliedBrakingLongitudinalAcceleration = -Math.signum(longitudinalMotion)
-                        * brakingDelta * Math.abs(longitudinalMotion) / horizontalSpeed * speedFactor * 400D;
+            if (groundVehicleDynamics.isEligibleForGroundPhysics(this)) {
+                // Enhanced road-vehicle braking opposes the full horizontal velocity.
+                // This prevents a supported car from retaining sideways speed forever.
+                double horizontalSpeed = Math.hypot(motion.x, motion.z);
+                double brakingDelta = Math.min(Math.max(20F * brakingFactor / currentMass * brakeGripMultiplier,
+                        0.025D * brakeInput), horizontalSpeed);
+                if (brakingDelta > 0D && horizontalSpeed > 0D) {
+                    double motionScale = brakingDelta / horizontalSpeed;
+                    motion.x -= motion.x * motionScale;
+                    motion.z -= motion.z * motionScale;
+                    appliedBrakingLongitudinalAcceleration = -Math.signum(longitudinalMotion)
+                            * brakingDelta * Math.abs(longitudinalMotion) / horizontalSpeed * speedFactor * 400D;
+                }
+            } else {
+                // Preserve the previous native longitudinal-only braking for aircraft,
+                // tracked vehicles, motorcycles, trailers, amphibious craft and exclusions.
+                double brakingDelta = Math.min(Math.max(20F * brakingFactor / currentMass * brakeGripMultiplier,
+                        0.025D * brakeInput), Math.abs(longitudinalMotion));
+                if (brakingDelta > 0D) {
+                    appliedBrakingLongitudinalAcceleration = -Math.signum(longitudinalMotion)
+                            * brakingDelta * speedFactor * 400D;
+                    motion.x -= headingVector.x * Math.signum(longitudinalMotion) * brakingDelta;
+                    motion.z -= headingVector.z * Math.signum(longitudinalMotion) * brakingDelta;
+                }
             }
         }
 
