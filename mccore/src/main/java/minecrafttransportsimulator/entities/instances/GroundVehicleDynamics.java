@@ -300,8 +300,14 @@ final class GroundVehicleDynamics {
     }
 
     boolean supports(AEntityVehicleD_Moving vehicle) {
+        String vehicleSystemName = vehicle.definition.systemName == null ? "" : vehicle.definition.systemName;
+        // The advanced tire model is for conventional multi-wheel road vehicles only.
+        // Aircraft (including rotorcraft), trailers, tracked/skid-steer vehicles, and
+        // leaning two-wheelers must retain their native MTS handling.
         if (!vehicle.isValid || vehicle.outOfHealth || !Double.isFinite(vehicle.currentMass) || vehicle.currentMass <= 0D
-                || vehicle.definition.motorized.isAircraft || vehicle.definition.motorized.isTrailer
+                || vehicle.definition.motorized.isAircraft || vehicle.definition.motorized.isBlimp
+                || vehicle.definition.motorized.isTrailer || vehicle.definition.motorized.maxTiltAngle > 0F
+                || vehicleSystemName.toLowerCase(java.util.Locale.ROOT).contains("labrador")
                 || vehicle.definition.motorized.hasPermanentSkidSteer || vehicle.hasSkidSteerVar.isActive
                 || vehicle.towedByConnection != null || !vehicle.towingConnections.isEmpty() || vehicle.lockedOnRoad
                 || vehicle.groundDeviceCollective.getNumberBoxesInLiquid() > 0) {
@@ -334,8 +340,15 @@ final class GroundVehicleDynamics {
                 // Some content packs add auxiliary ground devices (skids, floats,
                 // or decorative/non-wheel contacts) alongside ordinary wheels. Ignore
                 // those devices instead of rejecting the entire vehicle's tire model.
-                if (!groundDevice.definition.ground.isWheel || groundDevice.definition.ground.isTread
-                        || groundDevice.definition.ground.canFloat) {
+                // Any active tread or flotation contact classifies this as a
+                // tracked/amphibious design. Do not mix it with the road-tire solver.
+                if (groundDevice.definition.ground.isTread || groundDevice.definition.ground.canFloat) {
+                    if (captureDiagnostics) {
+                        clearDiagnosticWheelReferences();
+                    }
+                    return false;
+                }
+                if (!groundDevice.definition.ground.isWheel) {
                     continue;
                 }
                 Point3D point = groundDevice.wheelbasePoint;
