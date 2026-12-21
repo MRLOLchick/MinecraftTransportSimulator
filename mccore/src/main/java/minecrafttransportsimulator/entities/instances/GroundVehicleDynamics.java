@@ -847,15 +847,6 @@ final class GroundVehicleDynamics {
             vehicle.motion.add(worldForce);
         }
 
-        // Tire forces can leave a small lateral-velocity remainder after a saturated slide.
-        // Bleed that residual sideways motion gradually in the vehicle's local frame so it
-        // cannot persist indefinitely, without changing forward speed or steering geometry.
-        double lateralVelocityDamping = localVelocity.x * 0.02D;
-        if (Double.isFinite(lateralVelocityDamping) && lateralVelocityDamping != 0D) {
-            worldForce.set(lateralVelocityDamping, 0D, 0D).rotate(vehicle.orientation).scale(1D / speedScale);
-            vehicle.motion.subtract(worldForce);
-        }
-
         double centerOffsetFromAxleMidpoint = centerOfMassZ - axleMidpointZ;
         double yawInertia = vehicle.currentMass
                 * ((wheelbase * wheelbase + track * track) / 12D + centerOffsetFromAxleMidpoint * centerOffsetFromAxleMidpoint
