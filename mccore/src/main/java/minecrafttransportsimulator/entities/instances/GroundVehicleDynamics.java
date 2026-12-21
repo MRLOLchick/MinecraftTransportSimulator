@@ -299,16 +299,40 @@ final class GroundVehicleDynamics {
         }
     }
 
-    boolean supports(AEntityVehicleD_Moving vehicle) {
-        String vehicleSystemName = vehicle.definition.systemName == null ? "" : vehicle.definition.systemName;
-        // The advanced tire model is for conventional multi-wheel road vehicles only.
-        // Aircraft (including rotorcraft), trailers, tracked/skid-steer vehicles, and
-        // leaning two-wheelers must retain their native MTS handling.
-        if (!vehicle.isValid || vehicle.outOfHealth || !Double.isFinite(vehicle.currentMass) || vehicle.currentMass <= 0D
-                || vehicle.definition.motorized.isAircraft || vehicle.definition.motorized.isBlimp
+    /**
+     * Returns whether this definition belongs to the conventional road-vehicle
+     * family targeted by the enhanced tire model. This deliberately does not
+     * require a particular wheel count/layout, so compatible braking can still
+     * be used by unusual wheeled road vehicles even when the full tire solver
+     * cannot model their geometry.
+     */
+    boolean isEligibleForGroundPhysics(AEntityVehicleD_Moving vehicle) {
+        if (vehicle.definition.motorized.isAircraft || vehicle.definition.motorized.isBlimp
                 || vehicle.definition.motorized.isTrailer || vehicle.definition.motorized.maxTiltAngle > 0F
-                || vehicleSystemName.toLowerCase(java.util.Locale.ROOT).contains("labrador")
-                || vehicle.definition.motorized.hasPermanentSkidSteer || vehicle.hasSkidSteerVar.isActive
+                || vehicle.definition.motorized.hasPermanentSkidSteer || vehicle.hasSkidSteerVar.isActive) {
+            return false;
+        }
+        String vehicleSystemName = vehicle.definition.systemName == null ? "" : vehicle.definition.systemName;
+        if (vehicleSystemName.toLowerCase(java.util.Locale.ROOT).contains("labrador")) {
+            return false;
+        }
+        for (APart part : vehicle.allParts) {
+            if (part instanceof PartGroundDevice) {
+                PartGroundDevice groundDevice = (PartGroundDevice) part;
+                if (groundDevice.isActiveVar.isActive && !groundDevice.isSpareVar.isActive
+                        && (groundDevice.definition.ground.isTread || groundDevice.definition.ground.canFloat)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    boolean supports(AEntityVehicleD_Moving vehicle) {
+        // The advanced tire model is only for eligible road vehicles with a
+        // supported multi-wheel layout. All other vehicles keep native MTS handling.
+        if (!isEligibleForGroundPhysics(vehicle)
+                || !vehicle.isValid || vehicle.outOfHealth || !Double.isFinite(vehicle.currentMass) || vehicle.currentMass <= 0D
                 || vehicle.towedByConnection != null || !vehicle.towingConnections.isEmpty() || vehicle.lockedOnRoad
                 || vehicle.groundDeviceCollective.getNumberBoxesInLiquid() > 0) {
             return false;
