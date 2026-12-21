@@ -309,23 +309,33 @@ final class GroundVehicleDynamics {
     boolean isEligibleForGroundPhysics(AEntityVehicleD_Moving vehicle) {
         if (vehicle.definition.motorized.isAircraft || vehicle.definition.motorized.isBlimp
                 || vehicle.definition.motorized.isTrailer || vehicle.definition.motorized.maxTiltAngle > 0F
-                || vehicle.definition.motorized.hasPermanentSkidSteer || vehicle.hasSkidSteerVar.isActive) {
+                || vehicle.definition.motorized.hasIncrementalThrottle
+                || vehicle.definition.motorized.hasPermanentSkidSteer || vehicle.hasSkidSteerVar.isActive
+                || vehicle.towedByConnection != null || !vehicle.towingConnections.isEmpty()
+                || vehicle.lockedOnRoad || vehicle.groundDeviceCollective.getNumberBoxesInLiquid() > 0) {
             return false;
         }
         String vehicleSystemName = vehicle.definition.systemName == null ? "" : vehicle.definition.systemName;
         if (vehicleSystemName.toLowerCase(java.util.Locale.ROOT).contains("labrador")) {
             return false;
         }
+        int activeWheelCount = 0;
         for (APart part : vehicle.allParts) {
             if (part instanceof PartGroundDevice) {
                 PartGroundDevice groundDevice = (PartGroundDevice) part;
-                if (groundDevice.isActiveVar.isActive && !groundDevice.isSpareVar.isActive
-                        && (groundDevice.definition.ground.isTread || groundDevice.definition.ground.canFloat)) {
-                    return false;
+                if (groundDevice.isActiveVar.isActive && !groundDevice.isSpareVar.isActive) {
+                    if (groundDevice.definition.ground.isTread || groundDevice.definition.ground.canFloat) {
+                        return false;
+                    }
+                    if (groundDevice.definition.ground.isWheel) {
+                        ++activeWheelCount;
+                    }
                 }
             }
         }
-        return true;
+        // Two-contact vehicles are motorcycles/bicycles in the common MTS layouts.
+        // They retain native braking even when a pack omits the lean-angle setting.
+        return activeWheelCount > 2;
     }
 
     boolean supports(AEntityVehicleD_Moving vehicle) {
