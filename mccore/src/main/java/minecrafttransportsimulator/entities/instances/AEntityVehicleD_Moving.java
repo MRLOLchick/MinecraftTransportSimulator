@@ -783,7 +783,7 @@ private void performLegacyGroundOperations() {
             rotation.angles.y += goingInReverse ? -turningForce : turningForce;
         }
         //Check how much grip the wheels have.
-        float skiddingFactor = getSkiddingForce();
+        float skiddingFactor = getSkiddingForce(1D);
         if (skiddingFactor != 0 && groundVelocity > 0.01) {
             //Have enough grip, get angle delta between heading and motion.
             Point3D crossProduct = normalizedGroundVelocityVector.crossProduct(normalizedGroundHeadingVector);
